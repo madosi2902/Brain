@@ -1,0 +1,167 @@
+// REST-API für Brain. Alle Familienmitglieder melden sich mit dem gemeinsamen
+// Familien-Code an (Umgebungsvariable FAMILY_CODE in Netlify).
+import { timingSafeEqual, createHash } from "node:crypto";
+import { todayIn } from "../../public/shared.js";
+import {
+  DEFAULT_SETTINGS, loadItems, loadSettings, pushConfigured, sendBriefings, store, subKey,
+} from "../lib/store.mjs";
+
+const TYPES = new Set(["task", "event", "shopping", "note"]);
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+
+function codeOk(given) {
+  const expected = process.env.FAMILY_CODE;
+  if (!expected || !given) return false;
+  const a = createHash("sha256").update(String(given)).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+const str = (v, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+const isDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isTime = (v) => typeof v === "string" && /^\d{2}:\d{2}$/.test(v);
+const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 40)) : []);
+
+function cleanItem(id, body, by) {
+  if (!TYPES.has(body.type)) throw new Error("Ungültiger Typ");
+  const base = {
+    id,
+    type: body.type,
+    title: str(body.title, 200).trim(),
+    who: ids(body.who),
+    createdAt: isNaN(Date.parse(body.createdAt)) ? new Date().toISOString() : body.createdAt,
+    updatedAt: new Date().toISOString(),
+    updatedBy: str(by, 40),
+  };
+  if (!base.title) throw new Error("Titel fehlt");
+  const repeat = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"].includes(body.repeat) ? body.repeat : "none";
+  switch (body.type) {
+    case "task":
+      return { ...base, due: isDate(body.due) ? body.due : "", repeat, done: Boolean(body.done), doneAt: str(body.doneAt, 40), note: str(body.note, 2000) };
+    case "event":
+      if (!isDate(body.date)) throw new Error("Datum fehlt");
+      return {
+        ...base, date: body.date, time: isTime(body.time) ? body.time : "", endTime: isTime(body.endTime) ? body.endTime : "",
+        repeat, until: isDate(body.until) ? body.until : "", skip: Array.isArray(body.skip) ? body.skip.filter(isDate).slice(-200) : [],
+        location: str(body.location, 200), note: str(body.note, 2000), bring: str(body.bring, 500),
+      };
+    case "shopping":
+      return { ...base, qty: str(body.qty, 40), category: str(body.category, 60) || "Sonstiges", checked: Boolean(body.checked) };
+    case "note":
+      return { ...base, body: str(body.body, 20000), pinned: Boolean(body.pinned), color: str(body.color, 20), tag: str(body.tag, 40) };
+  }
+}
+
+function cleanSettings(body) {
+  const members = (Array.isArray(body.members) ? body.members : [])
+    .slice(0, 12)
+    .map((m) => ({
+      id: str(m.id, 40) || crypto.randomUUID(),
+      name: str(m.name, 40).trim(),
+      role: m.role === "child" ? "child" : "adult",
+      color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : "#888888",
+      birthday: isDate(m.birthday) ? m.birthday : "",
+    }))
+    .filter((m) => m.name);
+  const hour = Number(body.reminderHour);
+  const day = body.shoppingDay === "" ? "" : Number(body.shoppingDay);
+  return {
+    familyName: str(body.familyName, 60).trim() || DEFAULT_SETTINGS.familyName,
+    members: members.length ? members : DEFAULT_SETTINGS.members,
+    reminderHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 7,
+    timezone: str(body.timezone, 60) || "Europe/Berlin",
+    shoppingDay: day === "" || (Number.isInteger(day) && day >= 0 && day <= 6) ? day : 6,
+    staples: (Array.isArray(body.staples) ? body.staples : []).map((x) => str(x, 60).trim()).filter(Boolean).slice(0, 100),
+    setupDone: true,
+  };
+}
+
+export default async (req) => {
+  const url = new URL(req.url);
+  const parts = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  const route = parts[0] || "";
+  const method = req.method;
+
+  if (route === "config") {
+    return json({
+      configured: Boolean(process.env.FAMILY_CODE),
+      push: pushConfigured(),
+      vapidPublicKey: process.env.VAPID_PUBLIC_KEY || "",
+    });
+  }
+
+  if (!process.env.FAMILY_CODE) {
+    return json({ error: "FAMILY_CODE ist in Netlify nicht gesetzt." }, 503);
+  }
+  if (!codeOk(req.headers.get("x-family-code"))) {
+    return json({ error: "Falscher Familien-Code" }, 401);
+  }
+
+  const s = store();
+  const by = req.headers.get("x-member") || "";
+  let body = {};
+  if (method === "POST" || method === "PUT") {
+    try { body = await req.json(); } catch { body = {}; }
+  }
+
+  try {
+    if (route === "login") return json({ ok: true });
+
+    if (route === "data" && method === "GET") {
+      const [items, settings] = await Promise.all([loadItems(s), loadSettings(s)]);
+      return json({ items, settings, serverTime: new Date().toISOString() });
+    }
+
+    if (route === "items" && parts[1]) {
+      const id = parts[1].slice(0, 60);
+      if (!/^[\w-]+$/.test(id)) return json({ error: "Ungültige ID" }, 400);
+      if (method === "PUT") {
+        const item = cleanItem(id, body, by);
+        await s.setJSON(`item/${id}`, item);
+        return json(item);
+      }
+      if (method === "DELETE") {
+        await s.delete(`item/${id}`);
+        return json({ ok: true });
+      }
+    }
+
+    if (route === "settings" && method === "PUT") {
+      const settings = cleanSettings(body);
+      await s.setJSON("settings", settings);
+      return json(settings);
+    }
+
+    if (route === "push") {
+      const action = parts[1];
+      if (action === "subscribe" && method === "POST") {
+        const sub = body.subscription;
+        if (!sub?.endpoint || !sub?.keys) return json({ error: "Ungültiges Abo" }, 400);
+        const key = await subKey(sub.endpoint);
+        await s.setJSON(key, { subscription: sub, memberId: str(body.memberId, 40), createdAt: new Date().toISOString() });
+        return json({ ok: true });
+      }
+      if (action === "unsubscribe" && method === "POST") {
+        if (body.endpoint) await s.delete(await subKey(body.endpoint));
+        return json({ ok: true });
+      }
+      if (action === "test" && method === "POST") {
+        if (!body.endpoint) return json({ error: "Kein Gerät" }, 400);
+        const settings = await loadSettings(s);
+        const result = await sendBriefings({ today: todayIn(settings.timezone), onlyKey: await subKey(body.endpoint) });
+        return json(result);
+      }
+    }
+
+    return json({ error: "Nicht gefunden" }, 404);
+  } catch (err) {
+    return json({ error: err.message || "Fehler" }, 400);
+  }
+};
+
+export const config = { path: "/api/*" };
