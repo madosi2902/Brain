@@ -108,3 +108,37 @@ test("Geburtstage und Abend-Erinnerung", () => {
   // 29. Februar
   assert.equal(birthdaysOn([], { members: [{ name: "X", birthday: "2020-02-29" }] }, "2027-02-28").length, 1);
 });
+
+import { parseICS, calendarEvents, wasteLabel } from "../public/shared.js";
+
+const ZAW_SAMPLE = [
+  "BEGIN:VCALENDAR", "VERSION:2.0", "X-WR-CALNAME:Abfuhrtermine",
+  "BEGIN:VEVENT", "DTSTART;TZID=Europe/Berlin:20261210T053000", "DTEND;TZID=Europe/Berlin:20261210T060000",
+  "LOCATION;LANGUAGE=de:Musterweg 1\\, 94339 Leiblfing", "UID:1-1@straubing.zaw-sr.de",
+  "SUMMARY;LANGUAGE=de:Restmuell 2-woechentlich ", "END:VEVENT",
+  "BEGIN:VEVENT", "DTSTART;TZID=Europe/Berlin:20261216T053000", "SUMMARY;LANGUAGE=de:Bio 2-woe", " chentlich", "END:VEVENT",
+  "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261218", "SUMMARY:Papier 4-woechentlich", "END:VEVENT",
+  "BEGIN:VEVENT", "DTSTART:20261218T170000Z", "SUMMARY:Elternabend\\, Klasse 2b", "END:VEVENT",
+  "END:VCALENDAR",
+].join("\r\n");
+
+test("Kalender-Abo (ZAW-Format) wird gelesen", () => {
+  const ev = parseICS(ZAW_SAMPLE);
+  assert.equal(ev.length, 4);
+  assert.deepEqual([ev[0].date, ev[0].time, ev[0].title], ["2026-12-10", "05:30", "Restmuell 2-woechentlich"]);
+  assert.equal(ev[1].title, "Bio 2-woechentlich");
+  assert.deepEqual([ev[2].date, ev[2].time], ["2026-12-18", ""]);
+  assert.deepEqual([ev[3].time, ev[3].title], ["18:00", "Elternabend, Klasse 2b"]);
+  assert.equal(wasteLabel("Restmuell 2-woechentlich"), "🗑️ Restmüll");
+  assert.equal(wasteLabel("Bio 2-woechentlich"), "🟤 Biotonne");
+  assert.equal(wasteLabel("Papier 4-woechentlich"), "📦 Papiertonne");
+
+  const items = calendarEvents({ id: "zaw", name: "Müllabfuhr", kind: "waste" }, ev.slice(0, 3));
+  assert.equal(items[0].title, "🗑️ Restmüll");
+  assert.equal(items[0].readonly, true);
+  const evening = buildEvening(items, { members: [] }, "2026-12-09", null);
+  assert.match(evening.body, /^🗑️ Heute Abend rausstellen: Restmüll/);
+  // morgens am Abholtag nicht mehr als „Heute“-Termin (Tonne ist schon draußen)
+  assert.doesNotMatch(buildBriefing(items, { members: [] }, "2026-12-10").body, /Restmüll/);
+  assert.match(buildBriefing(items, { members: [] }, "2026-12-09").body, /Morgen: 🗑️ Restmüll/);
+});

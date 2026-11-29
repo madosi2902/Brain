@@ -1,6 +1,6 @@
 import { getStore } from "@netlify/blobs";
 import * as webpush from "web-push";
-import { buildBriefing, buildEvening } from "../../public/shared.js";
+import { addDays, buildBriefing, buildEvening, calendarEvents, parseICS, todayIn } from "../../public/shared.js";
 
 export const store = () => getStore({ name: "brain", consistency: "strong" });
 
@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   birthdayLeadDays: 7,
   timezone: "Europe/Berlin",
   shoppingDay: 6,
+  calendars: [],
   staples: ["Milch", "Brot", "Eier", "Butter", "Bananen", "Äpfel", "Joghurt", "Käse", "Nudeln", "Toilettenpapier"],
   setupDone: false,
 };
@@ -26,10 +27,49 @@ export async function loadSettings(s = store()) {
   return { ...DEFAULT_SETTINGS, ...(saved || {}) };
 }
 
-export async function loadItems(s = store()) {
+/** Eigene Einträge + Termine aus Kalender-Abos (z. B. Müllabfuhr). */
+export async function loadItems(s = store(), { withExternal = true } = {}) {
   const { blobs } = await s.list({ prefix: "item/" });
-  const items = await Promise.all(blobs.map((b) => s.get(b.key, { type: "json" })));
-  return items.filter(Boolean);
+  const items = (await Promise.all(blobs.map((b) => s.get(b.key, { type: "json" })))).filter(Boolean);
+  if (!withExternal) return items;
+  const settings = await loadSettings(s);
+  const ext = await Promise.all((settings.calendars || []).map(async (cal) => {
+    const data = await s.get(`ext/${cal.id}`, { type: "json" });
+    return data ? calendarEvents(cal, data.events || []) : [];
+  }));
+  return [...items, ...ext.flat()];
+}
+
+/** Lädt Kalender-Abos neu (höchstens alle 12 Stunden, außer force). */
+export async function refreshCalendars(s = store(), { force = false } = {}) {
+  const settings = await loadSettings(s);
+  const tz = settings.timezone || "Europe/Berlin";
+  const today = todayIn(tz);
+  const results = [];
+  for (const cal of settings.calendars || []) {
+    const key = `ext/${cal.id}`;
+    const old = await s.get(key, { type: "json" });
+    if (!force && old && old.url === cal.url && Date.now() - Date.parse(old.fetchedAt) < 12 * 3600e3) {
+      results.push({ id: cal.id, name: cal.name, count: old.events.length, cached: true });
+      continue;
+    }
+    try {
+      const res = await fetch(cal.url, { headers: { "user-agent": "Brain-Familienkalender/1.0" }, signal: AbortSignal.timeout(15000), redirect: "follow" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text.includes("BEGIN:VCALENDAR")) throw new Error("Keine Kalenderdatei");
+      const min = addDays(today, -14);
+      const max = addDays(today, 500);
+      const events = parseICS(text, tz).filter((e) => e.date >= min && e.date <= max).slice(0, 1500)
+        .map(({ date, time, title, location }) => ({ date, time, title, location }));
+      await s.setJSON(key, { url: cal.url, fetchedAt: new Date().toISOString(), events });
+      results.push({ id: cal.id, name: cal.name, count: events.length });
+    } catch (err) {
+      console.error("Kalender-Abo fehlgeschlagen", cal.name, err.message);
+      results.push({ id: cal.id, name: cal.name, error: err.message, count: old?.events?.length || 0 });
+    }
+  }
+  return results;
 }
 
 export async function loadSubscriptions(s = store()) {

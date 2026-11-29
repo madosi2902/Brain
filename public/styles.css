@@ -286,3 +286,13 @@ dialog[open] { animation: up .22s ease-out; }
 .member-row .m-bday input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .member-row { padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
 @media (max-width: 380px) { .member-row .m-bday { grid-column: 1 / -1; } }
+
+/* Kalender-Abos & Müll */
+.cal-row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.cal-row input, .cal-row select { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 10px; min-width: 0; }
+.waste-banner {
+  display: flex; gap: 12px; align-items: center; margin-bottom: 10px; padding: 14px 16px; border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow); border-left: 5px solid #8a8f98; font-size: 16px;
+}
+.waste-banner span { display: flex; flex-direction: column; }
+.waste-banner small { color: var(--muted); font-size: 13px; }

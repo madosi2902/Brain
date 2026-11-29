@@ -129,7 +129,7 @@ export function buildBriefing(items, settings, today, memberId) {
     (i) => i.type === "task" && !i.done && i.due && i.due <= today && isFor(i, memberId),
   );
   const overdue = tasks.filter((t) => t.due < today).length;
-  const evToday = eventsOn(items, today);
+  const evToday = eventsOn(items, today).filter((e) => !e.waste);
   const evTomorrow = eventsOn(items, addDays(today, 1));
   const shopping = items.filter((i) => i.type === "shopping" && !i.checked).length;
   const isShoppingDay = settings?.shoppingDay !== undefined && settings.shoppingDay !== "" &&
@@ -307,8 +307,10 @@ export function buildEvening(items, settings, today, memberId) {
     Number(settings.shoppingDay) === parseISO(tmr).getDay();
 
   const lines = [];
+  const waste = evs.filter((e) => e.waste);
+  if (waste.length) lines.push(`🗑️ Heute Abend rausstellen: ${waste.map((e) => e.title.replace(/^\S+\s/, "")).join(", ")}`);
   for (const b of bdays) lines.push(`🎂 Morgen: ${bdayText(b)}!`);
-  for (const e of evs) {
+  for (const e of evs.filter((x) => !x.waste)) {
     const who = memberNames(settings, e.who);
     lines.push(`📅 ${e.time ? e.time + " " : ""}${e.title}${who ? ` (${who})` : ""}${e.bring ? ` – 🎒 ${e.bring}` : ""}`);
   }
@@ -316,4 +318,85 @@ export function buildEvening(items, settings, today, memberId) {
   if (shopDay) lines.push(`🛒 Morgen ist Einkaufstag – ${shopping} Artikel auf der Liste`);
   if (!lines.length) return null;
   return { title: `Für morgen${member ? ", " + member.name : ""} 🌙`, body: lines.join("\n") };
+}
+
+// ---------- Kalender-Abos (iCal/ICS) ----------
+function icsUnescape(v) {
+  return v.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").trim();
+}
+
+/** Liest Termine aus einer iCal-Datei (ohne Wiederholungsregeln). */
+export function parseICS(text, timeZone = "Europe/Berlin") {
+  const lines = String(text).replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "").split("\n");
+  const events = [];
+  let cur = null;
+  for (const line of lines) {
+    if (line === "BEGIN:VEVENT") { cur = {}; continue; }
+    if (line === "END:VEVENT") { if (cur?.date && cur.title) events.push(cur); cur = null; continue; }
+    if (!cur) continue;
+    const idx = line.indexOf(":");
+    if (idx < 0) continue;
+    const [name, ...params] = line.slice(0, idx).split(";");
+    const value = line.slice(idx + 1);
+    const key = name.toUpperCase();
+    if (key === "SUMMARY") cur.title = icsUnescape(value);
+    else if (key === "UID") cur.uid = value.trim();
+    else if (key === "LOCATION") cur.location = icsUnescape(value);
+    else if (key === "STATUS" && value.trim().toUpperCase() === "CANCELLED") cur.cancelled = true;
+    else if (key === "DTSTART") {
+      const m = value.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
+      if (!m) continue;
+      const allDay = !m[4] || params.some((p) => /VALUE=DATE$/i.test(p));
+      if (allDay) { cur.date = `${m[1]}-${m[2]}-${m[3]}`; cur.time = ""; continue; }
+      if (m[7]) {
+        // UTC-Zeit in lokale Zeit umrechnen
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+        cur.date = todayIn(timeZone, d);
+        cur.time = `${pad(hourIn(timeZone, d))}:${m[5]}`;
+      } else {
+        cur.date = `${m[1]}-${m[2]}-${m[3]}`;
+        cur.time = `${m[4]}:${m[5]}`;
+      }
+    }
+  }
+  return events.filter((e) => !e.cancelled);
+}
+
+const WASTE = [
+  [/rest\s*m(ue|ü|u)ll|restabfall|graue?\s*tonne/i, "🗑️", "Restmüll"],
+  [/bio/i, "🟤", "Biotonne"],
+  [/papier|altpapier|blaue?\s*tonne/i, "📦", "Papiertonne"],
+  [/gelbe?r?\s*(sack|tonne)|wertstoff|verpackung/i, "🟡", "Gelber Sack"],
+  [/glas/i, "🍾", "Glas"],
+  [/sperr/i, "🛋️", "Sperrmüll"],
+  [/schadstoff|problem/i, "☣️", "Schadstoffe"],
+];
+
+/** Hübscher Name für Müll-Termine, z. B. „Restmuell 2-woechentlich“ → „🗑️ Restmüll“. */
+export function wasteLabel(title) {
+  for (const [re, icon, label] of WASTE) if (re.test(title)) return `${icon} ${label}`;
+  return `🗑️ ${title}`;
+}
+
+/** Wandelt ein Kalender-Abo in Brain-Termine um (nur lesbar). */
+export function calendarEvents(cal, parsed) {
+  return parsed.map((e) => {
+    const waste = cal.kind === "waste";
+    const title = waste ? wasteLabel(e.title) : e.title;
+    const key = `${e.date}-${title}`.replace(/[^\w-]/g, "").slice(0, 60);
+    return {
+      id: `ext-${cal.id}-${key}`,
+      type: "event",
+      title,
+      date: e.date,
+      time: waste ? "" : e.time || "",
+      repeat: "none",
+      who: [],
+      location: waste ? "" : e.location || "",
+      bring: waste ? "Tonne am Vorabend rausstellen" : "",
+      waste,
+      readonly: true,
+      source: cal.name,
+    };
+  });
 }

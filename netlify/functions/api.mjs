@@ -3,7 +3,7 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { todayIn } from "../../public/shared.js";
 import {
-  DEFAULT_SETTINGS, loadItems, loadSettings, pushConfigured, sendBriefings, store, subKey,
+  DEFAULT_SETTINGS, loadItems, loadSettings, pushConfigured, refreshCalendars, sendBriefings, store, subKey,
 } from "../lib/store.mjs";
 
 const TYPES = new Set(["task", "event", "shopping", "note", "birthday"]);
@@ -83,6 +83,12 @@ function cleanSettings(body) {
     birthdayLeadDays: [0, 1, 3, 7, 14].includes(lead) ? lead : 7,
     timezone: str(body.timezone, 60) || "Europe/Berlin",
     shoppingDay: day === "" || (Number.isInteger(day) && day >= 0 && day <= 6) ? day : 6,
+    calendars: (Array.isArray(body.calendars) ? body.calendars : []).slice(0, 10).map((c) => ({
+      id: (str(c.id, 20).replace(/[^\w-]/g, "") || crypto.randomUUID().slice(0, 8)),
+      name: str(c.name, 60).trim() || "Kalender",
+      url: str(c.url, 1000).trim().replace(/^webcals?:\/\//i, "https://"),
+      kind: c.kind === "waste" ? "waste" : "events",
+    })).filter((c) => /^https:\/\/[^/\s]+\.[^/\s]+\//i.test(c.url)),
     staples: (Array.isArray(body.staples) ? body.staples : []).map((x) => str(x, 60).trim()).filter(Boolean).slice(0, 100),
     setupDone: true,
   };
@@ -126,7 +132,7 @@ export default async (req) => {
 
     if (route === "items" && parts[1]) {
       const id = parts[1].slice(0, 60);
-      if (!/^[\w-]+$/.test(id)) return json({ error: "Ungültige ID" }, 400);
+      if (!/^[\w-]+$/.test(id) || id.startsWith("ext-")) return json({ error: "Ungültige ID" }, 400);
       if (method === "PUT") {
         const item = cleanItem(id, body, by);
         await s.setJSON(`item/${id}`, item);
@@ -141,7 +147,12 @@ export default async (req) => {
     if (route === "settings" && method === "PUT") {
       const settings = cleanSettings(body);
       await s.setJSON("settings", settings);
-      return json(settings);
+      const calendars = await refreshCalendars(s);
+      return json({ ...settings, calendarStatus: calendars });
+    }
+
+    if (route === "calendars" && parts[1] === "refresh" && method === "POST") {
+      return json({ calendars: await refreshCalendars(s, { force: true }) });
     }
 
     if (route === "push") {

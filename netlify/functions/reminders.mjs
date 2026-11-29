@@ -3,9 +3,11 @@
 //  - abends die Erinnerung für morgen (Standard 19 Uhr, nur wenn morgen etwas ansteht)
 // Zeitzone Europe/Berlin, Sommer-/Winterzeit automatisch. Jede Nachricht höchstens einmal pro Tag.
 import { hourIn, todayIn } from "../../public/shared.js";
-import { loadSettings, pushConfigured, sendBriefings, store } from "../lib/store.mjs";
+import { loadSettings, pushConfigured, refreshCalendars, sendBriefings, store } from "../lib/store.mjs";
 
 export default async () => {
+  // Kalender-Abos (z. B. Müllabfuhr) aktuell halten – lädt nur, wenn älter als 12 Stunden
+  await refreshCalendars().catch((err) => console.error("Kalender-Abos", err.message));
   if (!pushConfigured()) {
     console.log("Push nicht konfiguriert – übersprungen.");
     return;

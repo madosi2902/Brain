@@ -157,6 +157,7 @@ const views = {
       if (evs.length || bdays.length) week.push({ day, evs, bdays });
     }
     const bdToday = birthdaysOn(S.items, S.settings, t);
+    const wasteTomorrow = eventsOn(S.items, addDays(t, 1)).filter((e) => e.waste);
 
     return `
       <div class="hero">
@@ -164,6 +165,7 @@ const views = {
         <p class="sub">${WEEKDAYS[d.getDay()]}, ${d.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}</p>
       </div>
       ${bdToday.map((b) => `<div class="bday-banner">🎂 <b>${esc(b.name)}</b> ${b.age ? `wird heute ${b.age}` : "hat heute Geburtstag"}! 🎉</div>`).join("")}
+      ${wasteTomorrow.length ? `<div class="waste-banner">🗑️ <span>${hour >= 12 ? "Heute Abend" : "Heute"} rausstellen: <b>${wasteTomorrow.map((e) => esc(e.title.replace(/^\S+\s/, ""))).join(", ")}</b><small>Abholung morgen ab 5:30 Uhr</small></span></div>` : ""}
       <div class="briefing">
         <div class="b-title">Dein Tag auf einen Blick</div>
         ${brief.body.split("\n").map((l) => `<div class="b-line">${esc(l)}</div>`).join("")}
@@ -203,7 +205,7 @@ const views = {
       <p class="sub">Kita, Schule, Sport, Arzt – alles an einem Ort.</p>
       ${filterChips("events")}
       ${days.length ? days.map(({ day, evs, bdays }) => `
-        <h2><span class="day-head">${esc(formatDay(day, t))}<span class="muted small">${parseISO(day).toLocaleDateString("de-DE", { day: "numeric", month: "short" })}</span></span></h2>
+        <h2><span class="day-head">${esc(["Heute", "Morgen"].includes(formatDay(day, t)) ? formatDay(day, t) : WEEKDAYS[parseISO(day).getDay()])}<span class="muted small">${parseISO(day).toLocaleDateString("de-DE", { day: "numeric", month: "short" })}</span></span></h2>
         <div class="card list">${bdays.map((b) => bdayRow(b, day)).join("")}${evs.map((e) => eventRow(e, day)).join("")}</div>`).join("")
         : `<div class="card"><div class="empty">Keine anstehenden Termine. Tippe auf + um einen anzulegen.</div></div>`}
       ${series.length ? `<h2>Regelmäßige Termine</h2><div class="card list">${series.map((e) => `
@@ -348,18 +350,19 @@ function birthdayList() {
 
 function eventRow(e, day, showDay = false) {
   const who = e.who?.length ? e.who : [];
-  const color = member(who[0])?.color || "var(--accent)";
+  const color = e.waste ? "#8a8f98" : member(who[0])?.color || "var(--accent)";
   return `
     <div class="row clickable" data-edit="${e.id}" data-day="${day}">
       <span class="event-bar" style="background:${esc(color)}"></span>
-      <span class="time">${e.time ? esc(e.time) : "ganztägig"}</span>
+      <span class="time">${e.time ? esc(e.time) : e.waste ? "Müll" : "ganztägig"}</span>
       <div class="grow">
         <div class="title">${esc(e.title)}</div>
         <div class="meta">
           ${showDay ? `<span>${esc(formatDay(day, today()))}</span>` : ""}
           ${e.endTime ? `<span>bis ${esc(e.endTime)}</span>` : ""}
           ${e.location ? `<span>📍 ${esc(e.location)}</span>` : ""}
-          ${e.bring ? `<span>🎒 ${esc(e.bring)}</span>` : ""}
+          ${e.bring ? `<span>${e.waste ? "⏰" : "🎒"} ${esc(e.bring)}</span>` : ""}
+          ${e.source && !e.waste ? `<span>🔗 ${esc(e.source)}</span>` : ""}
           ${e.repeat && e.repeat !== "none" ? `<span>🔁 ${esc(REPEAT_LABELS[e.repeat])}</span>` : ""}
         </div>
       </div>
@@ -519,6 +522,21 @@ function memberRow(m) {
   </div>`;
 }
 
+function calRow(c) {
+  return `<div class="cal-row" data-cal="${esc(c.id)}">
+    <div class="grid2" style="grid-template-columns:1fr 130px 36px;gap:8px">
+      <input type="text" name="c-name" value="${esc(c.name)}" placeholder="Name, z. B. Müllabfuhr" aria-label="Name">
+      <select name="c-kind" aria-label="Art"><option value="waste" ${c.kind === "waste" ? "selected" : ""}>🗑️ Müll</option><option value="events" ${c.kind !== "waste" ? "selected" : ""}>📅 Termine</option></select>
+      <button type="button" class="icon-btn" data-remove-cal aria-label="Entfernen">✕</button>
+    </div>
+    <input type="url" name="c-url" value="${esc(c.url)}" placeholder="https://… (iCal-/ICS-Link)" aria-label="Link" inputmode="url">
+  </div>`;
+}
+function calToast(list) {
+  const msg = (list || []).map((c) => c.error ? `⚠️ ${c.name}: ${c.error}` : `✓ ${c.name}: ${c.count} Termine`).join(" · ");
+  toast(msg || "Gespeichert");
+}
+
 function hourOptions(sel) {
   return Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel !== "" && sel !== undefined && Number(sel) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00 Uhr</option>`).join("");
 }
@@ -544,6 +562,11 @@ async function openSettings() {
       </div>
       <label class="field"><span>Standardartikel (einer pro Zeile)</span><textarea name="staples" rows="5" style="min-height:100px">${esc((st.staples || []).join("\n"))}</textarea></label>
     </div>
+    <div class="section"><h4>🔗 Kalender-Abos</h4>
+      <p class="muted small" style="margin:0">Termine aus anderen Kalendern automatisch übernehmen – z. B. Müllabfuhr, Schule, Kita, Verein. Einfach den iCal-/ICS-Link einfügen; Brain aktualisiert täglich.</p>
+      <div id="cal-list" style="display:flex;flex-direction:column;gap:10px">${(st.calendars || []).map(calRow).join("")}</div>
+      <div class="toolbar" style="margin:0"><button type="button" class="btn secondary" data-add-cal>+ Kalender-Abo</button>${(st.calendars || []).length ? `<button type="button" class="btn ghost" data-refresh-cal>↻ Jetzt aktualisieren</button>` : ""}</div>
+    </div>
     <div class="section"><h4>Dieses Gerät</h4>
       <label class="field"><span>Ich bin</span><select name="me"><option value="">– bitte wählen –</option>${st.members.map((m) => `<option value="${esc(m.id)}" ${S.me === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
       <div id="push-box">${pushBox(pushState)}</div>
@@ -551,6 +574,19 @@ async function openSettings() {
     </div>
     <div class="sheet-actions"><div class="right"><button class="btn" value="save">Speichern</button></div></div>`;
 
+  const calList = $("#cal-list", sheetForm);
+  sheetForm.querySelector("[data-add-cal]").onclick = () => {
+    calList.insertAdjacentHTML("beforeend", calRow({ id: uid().slice(0, 8), name: "", url: "", kind: "events" }));
+    calList.lastElementChild.querySelector("[name=c-name]").focus();
+  };
+  calList.addEventListener("click", (e) => { if (e.target.closest("[data-remove-cal]")) e.target.closest(".cal-row").remove(); });
+  const refreshBtn = sheetForm.querySelector("[data-refresh-cal]");
+  if (refreshBtn) refreshBtn.onclick = async () => {
+    refreshBtn.disabled = true;
+    try { const r = await api("calendars/refresh", { method: "POST" }); calToast(r.calendars); await loadData({ quiet: true }); }
+    catch (err) { toast(err.message); }
+    refreshBtn.disabled = false;
+  };
   const list = $("#member-list", sheetForm);
   sheetForm.querySelector("[data-add-member]").onclick = () => {
     const palette = ["#e86a5f", "#4f7cff", "#f2a93b", "#3fb27f", "#a36cf0", "#e05fa8", "#1fb3c4", "#8a8f2a"];
@@ -580,13 +616,22 @@ async function openSettings() {
       birthdayLeadDays: Number(fd.get("birthdayLeadDays")),
       shoppingDay: fd.get("shoppingDay") === "" ? "" : Number(fd.get("shoppingDay")),
       staples: String(fd.get("staples") || "").split("\n").map((s) => s.trim()).filter(Boolean),
+      calendars: [...calList.querySelectorAll(".cal-row")].map((row) => ({
+        id: row.dataset.cal,
+        name: row.querySelector("[name=c-name]").value.trim(),
+        url: row.querySelector("[name=c-url]").value.trim(),
+        kind: row.querySelector("[name=c-kind]").value,
+      })).filter((c) => c.url),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
     };
     setMe(fd.get("me") || S.me);
     try {
-      S.settings = await api("settings", { method: "PUT", body: next });
+      const saved = await api("settings", { method: "PUT", body: next });
+      const status = saved.calendarStatus;
+      delete saved.calendarStatus;
+      S.settings = saved;
       cache(); render();
-      toast("Gespeichert");
+      if (status?.length) { calToast(status); loadData({ quiet: true }); } else toast("Gespeichert");
       if (!S.me || !member(S.me)) pickMe();
     } catch (err) { toast(err.message); }
   };
@@ -716,6 +761,7 @@ document.addEventListener("click", (e) => {
   if (d.new) return openForm(d.new);
   if (d.edit) {
     const item = S.items.find((i) => i.id === d.edit);
+    if (item?.readonly) return toast(`Aus dem Kalender-Abo „${item.source}“ – wird automatisch aktualisiert`);
     if (item) openForm(item.type, item, { day: d.day });
     return;
   }
