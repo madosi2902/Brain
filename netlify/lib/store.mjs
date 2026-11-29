@@ -94,13 +94,14 @@ function initPush() {
 }
 
 /** Sendet jedem registrierten Gerät seine persönliche Morgen-Zusammenfassung. */
-export async function sendBriefings({ today, onlyKey, kind = "morning" } = {}) {
+export async function sendBriefings({ today, onlyKey, onlyMember, kind = "morning" } = {}) {
   initPush();
   const s = store();
   const [settings, items, subs] = await Promise.all([loadSettings(s), loadItems(s), loadSubscriptions(s)]);
   const results = { sent: 0, removed: 0, failed: 0 };
   for (const sub of subs) {
     if (onlyKey && sub.key !== onlyKey) continue;
+    if (onlyMember && sub.memberId !== onlyMember) continue;
     const brief = kind === "evening"
       ? buildEvening(items, settings, today, sub.memberId)
       : buildBriefing(items, settings, today, sub.memberId);

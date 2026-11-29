@@ -3,7 +3,7 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { todayIn } from "../../public/shared.js";
 import {
-  DEFAULT_SETTINGS, loadItems, loadSettings, pushConfigured, refreshCalendars, sendBriefings, store, subKey,
+  DEFAULT_SETTINGS, loadItems, loadSettings, loadSubscriptions, pushConfigured, refreshCalendars, sendBriefings, store, subKey,
 } from "../lib/store.mjs";
 
 const TYPES = new Set(["task", "event", "shopping", "note", "birthday"]);
@@ -168,11 +168,17 @@ export default async (req) => {
         if (body.endpoint) await s.delete(await subKey(body.endpoint));
         return json({ ok: true });
       }
+      if (action === "devices" && method === "GET") {
+        // Nur Anzahl und Person je Gerät – keine Push-Adressen
+        const subs = await loadSubscriptions(s);
+        return json({ devices: subs.map((x) => ({ memberId: x.memberId || "", createdAt: x.createdAt || "" })) });
+      }
       if (action === "test" && method === "POST") {
-        if (!body.endpoint) return json({ error: "Kein Gerät" }, 400);
+        if (!body.endpoint && !body.memberId) return json({ error: "Kein Gerät" }, 400);
         const settings = await loadSettings(s);
         const kind = body.kind === "evening" ? "evening" : "morning";
-        const result = await sendBriefings({ today: todayIn(settings.timezone), onlyKey: await subKey(body.endpoint), kind });
+        const target = body.endpoint ? { onlyKey: await subKey(body.endpoint) } : { onlyMember: str(body.memberId, 40) };
+        const result = await sendBriefings({ today: todayIn(settings.timezone), kind, ...target });
         return json(result);
       }
     }
