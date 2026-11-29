@@ -1,6 +1,6 @@
 import { getStore } from "@netlify/blobs";
 import * as webpush from "web-push";
-import { buildBriefing } from "../../public/shared.js";
+import { buildBriefing, buildEvening } from "../../public/shared.js";
 
 export const store = () => getStore({ name: "brain", consistency: "strong" });
 
@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS = {
     { id: "k2", name: "Kind 2", role: "child", color: "#3fb27f" },
   ],
   reminderHour: 7,
+  eveningHour: 19,
+  birthdayLeadDays: 7,
   timezone: "Europe/Berlin",
   shoppingDay: 6,
   staples: ["Milch", "Brot", "Eier", "Butter", "Bananen", "Äpfel", "Joghurt", "Käse", "Nudeln", "Toilettenpapier"],
@@ -52,15 +54,18 @@ function initPush() {
 }
 
 /** Sendet jedem registrierten Gerät seine persönliche Morgen-Zusammenfassung. */
-export async function sendBriefings({ today, onlyKey } = {}) {
+export async function sendBriefings({ today, onlyKey, kind = "morning" } = {}) {
   initPush();
   const s = store();
   const [settings, items, subs] = await Promise.all([loadSettings(s), loadItems(s), loadSubscriptions(s)]);
   const results = { sent: 0, removed: 0, failed: 0 };
   for (const sub of subs) {
     if (onlyKey && sub.key !== onlyKey) continue;
-    const brief = buildBriefing(items, settings, today, sub.memberId);
-    const payload = JSON.stringify({ title: brief.title, body: brief.body, url: "/?view=today", tag: `brain-${today}` });
+    const brief = kind === "evening"
+      ? buildEvening(items, settings, today, sub.memberId)
+      : buildBriefing(items, settings, today, sub.memberId);
+    if (!brief) { results.skipped = (results.skipped || 0) + 1; continue; }
+    const payload = JSON.stringify({ title: brief.title, body: brief.body, url: kind === "evening" ? "/?view=events" : "/?view=today", tag: `brain-${kind}-${today}` });
     try {
       await webpush.sendNotification(sub.subscription, payload, { TTL: 6 * 3600 });
       results.sent++;

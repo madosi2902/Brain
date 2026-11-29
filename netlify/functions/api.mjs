@@ -6,7 +6,7 @@ import {
   DEFAULT_SETTINGS, loadItems, loadSettings, pushConfigured, sendBriefings, store, subKey,
 } from "../lib/store.mjs";
 
-const TYPES = new Set(["task", "event", "shopping", "note"]);
+const TYPES = new Set(["task", "event", "shopping", "note", "birthday"]);
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -52,6 +52,9 @@ function cleanItem(id, body, by) {
       };
     case "shopping":
       return { ...base, qty: str(body.qty, 40), category: str(body.category, 60) || "Sonstiges", checked: Boolean(body.checked) };
+    case "birthday":
+      if (!isDate(body.date)) throw new Error("Geburtsdatum fehlt");
+      return { ...base, date: body.date, note: str(body.note, 1000) };
     case "note":
       return { ...base, body: str(body.body, 20000), pinned: Boolean(body.pinned), color: str(body.color, 20), tag: str(body.tag, 40) };
   }
@@ -69,11 +72,15 @@ function cleanSettings(body) {
     }))
     .filter((m) => m.name);
   const hour = Number(body.reminderHour);
+  const evening = body.eveningHour === "" ? "" : Number(body.eveningHour);
+  const lead = Number(body.birthdayLeadDays);
   const day = body.shoppingDay === "" ? "" : Number(body.shoppingDay);
   return {
     familyName: str(body.familyName, 60).trim() || DEFAULT_SETTINGS.familyName,
     members: members.length ? members : DEFAULT_SETTINGS.members,
     reminderHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 7,
+    eveningHour: evening === "" || (Number.isInteger(evening) && evening >= 0 && evening <= 23) ? evening : 19,
+    birthdayLeadDays: [0, 1, 3, 7, 14].includes(lead) ? lead : 7,
     timezone: str(body.timezone, 60) || "Europe/Berlin",
     shoppingDay: day === "" || (Number.isInteger(day) && day >= 0 && day <= 6) ? day : 6,
     staples: (Array.isArray(body.staples) ? body.staples : []).map((x) => str(x, 60).trim()).filter(Boolean).slice(0, 100),
@@ -153,7 +160,8 @@ export default async (req) => {
       if (action === "test" && method === "POST") {
         if (!body.endpoint) return json({ error: "Kein Gerät" }, 400);
         const settings = await loadSettings(s);
-        const result = await sendBriefings({ today: todayIn(settings.timezone), onlyKey: await subKey(body.endpoint) });
+        const kind = body.kind === "evening" ? "evening" : "morning";
+        const result = await sendBriefings({ today: todayIn(settings.timezone), onlyKey: await subKey(body.endpoint), kind });
         return json(result);
       }
     }

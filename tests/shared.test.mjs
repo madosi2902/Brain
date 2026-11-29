@@ -63,3 +63,48 @@ test("Kategorien und Zeitzone", () => {
   assert.equal(hourIn("Europe/Berlin", new Date("2026-12-01T06:00:00Z")), 7);
   assert.equal(todayIn("Europe/Berlin", new Date("2026-12-01T23:30:00Z")), "2026-12-02");
 });
+
+import { parseQuickDate, birthdaysOn, buildEvening, nextBirthday } from "../public/shared.js";
+
+test("Schnelleingabe erkennt Tage", () => {
+  const t = "2026-11-29"; // Sonntag
+  const q = (s) => parseQuickDate(s, t);
+  assert.deepEqual(q("Turnbeutel waschen morgen"), { title: "Turnbeutel waschen", due: "2026-11-30" });
+  assert.deepEqual(q("Morgen Arzt anrufen"), { title: "Arzt anrufen", due: "2026-11-30" });
+  assert.deepEqual(q("Elternbrief unterschreiben bis Freitag"), { title: "Elternbrief unterschreiben", due: "2026-12-04" });
+  assert.deepEqual(q("Müll am Di"), { title: "Müll", due: "2026-12-01" });
+  assert.deepEqual(q("Geschenk kaufen in 3 Tagen"), { title: "Geschenk kaufen", due: "2026-12-02" });
+  assert.deepEqual(q("Reifen wechseln in zwei Wochen"), { title: "Reifen wechseln", due: "2026-12-13" });
+  assert.deepEqual(q("Fotos bestellen 12.12."), { title: "Fotos bestellen", due: "2026-12-12" });
+  assert.deepEqual(q("Steuer 3.1."), { title: "Steuer", due: "2027-01-03" });
+  assert.deepEqual(q("Fenster putzen nächste Woche"), { title: "Fenster putzen", due: "2026-11-30" });
+  assert.deepEqual(q("Kirche Sonntag"), { title: "Kirche", due: "2026-11-29" });
+  assert.deepEqual(q("Kirche nächsten Sonntag"), { title: "Kirche", due: "2026-12-06" });
+  assert.deepEqual(q("Mach das so"), { title: "Mach das so", due: null });
+  assert.deepEqual(q("morgen"), { title: "morgen", due: null });
+  assert.equal(q("Übermorgen Zoo").due, "2026-12-01");
+  assert.equal(q("Abgabe 31.2.").due, null);
+});
+
+test("Geburtstage und Abend-Erinnerung", () => {
+  const settings = { members: [{ id: "k1", name: "Lena", birthday: "2018-12-06" }, { id: "p1", name: "Anna" }], birthdayLeadDays: 7, shoppingDay: 6 };
+  const items = [
+    { type: "birthday", id: "b1", title: "Oma Helga", date: "1956-11-30", note: "Gartenschere" },
+    { type: "event", title: "Kinderarzt", date: "2026-11-30", time: "08:00", who: ["k1"], bring: "Impfpass" },
+    { type: "task", title: "Brotdose packen", due: "2026-11-30", who: ["p1"] },
+  ];
+  assert.equal(birthdaysOn(items, settings, "2026-12-06")[0].age, 8);
+  assert.equal(nextBirthday("2018-12-06", "2026-11-29").inDays, 7);
+  const ev = buildEvening(items, settings, "2026-11-29", "p1");
+  assert.equal(ev.title, "Für morgen, Anna 🌙");
+  assert.match(ev.body, /🎂 Morgen: Oma Helga wird 70!/);
+  assert.match(ev.body, /08:00 Kinderarzt \(Lena\) – 🎒 Impfpass/);
+  assert.match(ev.body, /Morgen fällig: Brotdose packen/);
+  assert.equal(buildEvening([], { members: [] }, "2026-11-29", "p1"), null);
+  assert.match(buildEvening([], { shoppingDay: 6 }, "2026-12-04").body, /Morgen ist Einkaufstag/);
+  const morning = buildBriefing(items, settings, "2026-11-29", "p1");
+  assert.match(morning.body, /🎁 In 7 Tagen: Lena wird 8 – an ein Geschenk denken/);
+  assert.match(buildBriefing(items, settings, "2026-12-06", "p1").body, /🎂 Heute: Lena wird 8! 🎉/);
+  // 29. Februar
+  assert.equal(birthdaysOn([], { members: [{ name: "X", birthday: "2020-02-29" }] }, "2027-02-28").length, 1);
+});

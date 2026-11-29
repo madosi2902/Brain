@@ -270,3 +270,19 @@ dialog[open] { animation: up .22s ease-out; }
   .member-row { grid-template-columns: 38px 1fr 36px; }
   .member-row select { grid-column: 2 / 3; }
 }
+
+/* Schnelleingabe mit Datum */
+.quick-due { padding-top: 2px; }
+.quick-due .chip { position: relative; font-size: 13px; padding: 5px 11px; }
+.date-overlay { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; display: block !important; }
+.hint { font-size: 12px; color: var(--muted); margin: 0 4px 4px; }
+
+/* Geburtstage */
+.bday-banner {
+  margin-bottom: 10px; padding: 14px 16px; border-radius: var(--radius); font-size: 16px;
+  background: linear-gradient(135deg, #ffd9e8, #ffe9c7); color: #4a2338; box-shadow: var(--shadow);
+}
+.member-row .m-bday { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: -2px; }
+.member-row .m-bday input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.member-row { padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+@media (max-width: 380px) { .member-row .m-bday { grid-column: 1 / -1; } }

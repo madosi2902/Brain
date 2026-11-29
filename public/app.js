@@ -1,6 +1,6 @@
 import {
-  addDays, buildBriefing, CATEGORIES, eventsOn, formatDay, guessCategory, isFor, memberNames,
-  nextDue, occursOn, parseISO, REPEAT_LABELS, toISO, WEEKDAYS,
+  addDays, birthdaysOn, buildBriefing, CATEGORIES, eventsOn, formatDay, guessCategory, isFor,
+  nextBirthday, nextDue, parseISO, parseQuickDate, REPEAT_LABELS, toISO, WEEKDAYS,
 } from "/shared.js";
 
 // ---------- Zustand ----------
@@ -21,6 +21,7 @@ const S = {
   filter: { tasks: "all", events: "all" },
   noteSearch: "",
   showDone: false,
+  quickDue: "today",
   online: true,
 };
 
@@ -152,14 +153,17 @@ const views = {
     for (let k = 1; k <= 7; k++) {
       const day = addDays(t, k);
       const evs = eventsOn(S.items, day);
-      if (evs.length) week.push({ day, evs });
+      const bdays = birthdaysOn(S.items, S.settings, day);
+      if (evs.length || bdays.length) week.push({ day, evs, bdays });
     }
+    const bdToday = birthdaysOn(S.items, S.settings, t);
 
     return `
       <div class="hero">
         <h1>${hi}${me ? ", " + esc(me.name) : ""}!</h1>
         <p class="sub">${WEEKDAYS[d.getDay()]}, ${d.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}</p>
       </div>
+      ${bdToday.map((b) => `<div class="bday-banner">🎂 <b>${esc(b.name)}</b> ${b.age ? `wird heute ${b.age}` : "hat heute Geburtstag"}! 🎉</div>`).join("")}
       <div class="briefing">
         <div class="b-title">Dein Tag auf einen Blick</div>
         ${brief.body.split("\n").map((l) => `<div class="b-line">${esc(l)}</div>`).join("")}
@@ -177,7 +181,7 @@ const views = {
       <div class="card list">${tasks.length ? tasks.map(taskRow).join("") : `<div class="empty">Alles erledigt – stark! 🎉</div>`}</div>
 
       ${week.length ? `<h2>Nächste 7 Tage <button class="link" data-go="events">Alle</button></h2>
-      <div class="card list">${week.map(({ day, evs }) => evs.map((e) => eventRow(e, day, true)).join("")).join("")}</div>` : ""}
+      <div class="card list">${week.map(({ day, evs, bdays }) => bdays.map((b) => bdayRow(b, day, true)).join("") + evs.map((e) => eventRow(e, day, true)).join("")).join("")}</div>` : ""}
 
       ${pinned.length ? `<h2>Angepinnt <button class="link" data-go="notes">Notizen</button></h2>
       <div class="notes">${pinned.map(noteCard).join("")}</div>` : ""}
@@ -190,16 +194,17 @@ const views = {
     for (let k = 0; k <= 120; k++) {
       const day = addDays(t, k);
       const evs = eventsOn(S.items, day).filter((e) => passesFilter(e, "events"));
-      if (evs.length) days.push({ day, evs });
+      const bdays = S.filter.events === "all" ? birthdaysOn(S.items, S.settings, day) : [];
+      if (evs.length || bdays.length) days.push({ day, evs, bdays });
     }
     const series = S.items.filter((i) => i.type === "event" && i.repeat && i.repeat !== "none" && passesFilter(i, "events"));
     return `
       <h1>Termine</h1>
       <p class="sub">Kita, Schule, Sport, Arzt – alles an einem Ort.</p>
       ${filterChips("events")}
-      ${days.length ? days.map(({ day, evs }) => `
+      ${days.length ? days.map(({ day, evs, bdays }) => `
         <h2><span class="day-head">${esc(formatDay(day, t))}<span class="muted small">${parseISO(day).toLocaleDateString("de-DE", { day: "numeric", month: "short" })}</span></span></h2>
-        <div class="card list">${evs.map((e) => eventRow(e, day)).join("")}</div>`).join("")
+        <div class="card list">${bdays.map((b) => bdayRow(b, day)).join("")}${evs.map((e) => eventRow(e, day)).join("")}</div>`).join("")
         : `<div class="card"><div class="empty">Keine anstehenden Termine. Tippe auf + um einen anzulegen.</div></div>`}
       ${series.length ? `<h2>Regelmäßige Termine</h2><div class="card list">${series.map((e) => `
         <div class="row clickable" data-edit="${e.id}">
@@ -208,6 +213,7 @@ const views = {
           <div class="meta"><span>${esc(REPEAT_LABELS[e.repeat])}, ${WEEKDAYS[parseISO(e.date).getDay()]}${e.time ? " " + esc(e.time) : ""}</span>${e.until ? `<span>bis ${esc(formatDay(e.until))}</span>` : ""}</div></div>
           ${avatars(e.who)}
         </div>`).join("")}</div>` : ""}
+      ${birthdayList()}
     `;
   },
 
@@ -226,7 +232,8 @@ const views = {
     return `
       <h1>Aufgaben</h1>
       <p class="sub">Wer macht was? Wiederkehrendes kommt von allein wieder.</p>
-      <form class="quick" data-quick="task"><input name="title" placeholder="Neue Aufgabe für heute …" autocomplete="off" enterkeyhint="done"><button class="btn">Hinzufügen</button></form>
+      <form class="quick" data-quick="task"><input name="title" placeholder="z. B. „Turnbeutel waschen morgen“" autocomplete="off" enterkeyhint="done"><button class="btn">Hinzufügen</button></form>
+      ${quickDueChips()}
       ${filterChips("tasks")}
       ${groups.filter(([, list]) => list.length).map(([label, list]) => `
         <h2>${label} <span class="pill">${list.length}</span></h2>
@@ -279,6 +286,65 @@ const views = {
     `;
   },
 };
+
+function quickDueOptions() {
+  const t = today();
+  const opts = [["today", "Heute", t], ["tomorrow", "Morgen", addDays(t, 1)]];
+  for (let k = 2; k <= 6; k++) {
+    const d = addDays(t, k);
+    const dt = parseISO(d);
+    opts.push([d, `${WEEKDAYS[dt.getDay()].slice(0, 2)} ${dt.getDate()}.${dt.getMonth() + 1}.`, d]);
+  }
+  opts.push(["none", "Ohne Datum", ""]);
+  opts.push(["pick", "📅 Datum …", ""]);
+  return opts;
+}
+function quickDueChips() {
+  const opts = quickDueOptions();
+  const known = opts.some(([k]) => k === S.quickDue);
+  const picked = !known && /^\d{4}-/.test(S.quickDue) ? S.quickDue : null;
+  return `<div class="chips quick-due" aria-label="Fällig am">
+    ${opts.map(([k, label]) => {
+      if (k === "pick") return `<label class="chip${picked ? " active" : ""}">${picked ? esc(formatDay(picked, today())) : label}<input type="date" data-quick-pick class="date-overlay"></label>`;
+      return `<button type="button" class="chip${S.quickDue === k ? " active" : ""}" data-quick-due="${k}">${label}</button>`;
+    }).join("")}
+  </div>
+  <p class="hint">Tipp: Den Tag einfach mitschreiben – „morgen“, „Freitag“, „am Mo“, „in 3 Tagen“, „nächste Woche“, „12.12.“</p>`;
+}
+function quickDueDate() {
+  const opt = quickDueOptions().find(([k]) => k === S.quickDue);
+  if (opt) return opt[2];
+  return /^\d{4}-/.test(S.quickDue) ? S.quickDue : today();
+}
+
+function bdayRow(b, day, showDay = false) {
+  const attr = b.member ? `data-open-settings` : `data-edit="${esc(b.id)}"`;
+  return `
+    <div class="row clickable" ${attr}>
+      <span class="event-bar" style="background:#e05fa8"></span>
+      <span class="time">🎂</span>
+      <div class="grow">
+        <div class="title">${esc(b.name)} ${b.age ? `wird ${b.age}` : "hat Geburtstag"}</div>
+        <div class="meta">${showDay ? `<span>${esc(formatDay(day, today()))}</span>` : ""}${b.note ? `<span>🎁 ${esc(b.note)}</span>` : ""}</div>
+      </div>
+    </div>`;
+}
+
+function birthdayList() {
+  const t = today();
+  const people = [
+    ...members().filter((m) => m.birthday).map((m) => ({ id: m.id, name: m.name, date: m.birthday, member: true })),
+    ...S.items.filter((i) => i.type === "birthday").map((i) => ({ id: i.id, name: i.title, date: i.date, note: i.note })),
+  ].map((p) => ({ ...p, next: nextBirthday(p.date, t) })).filter((p) => p.next).sort((a, b) => a.next.inDays - b.next.inDays);
+  return `<h2>Geburtstage <button class="link" data-new="birthday">+ Geburtstag</button></h2>
+    <div class="card list">${people.length ? people.map((p) => `
+      <div class="row clickable" ${p.member ? "data-open-settings" : `data-edit="${esc(p.id)}"`}>
+        <span class="time">🎂</span>
+        <div class="grow"><div class="title">${esc(p.name)}</div>
+          <div class="meta"><span>${parseISO(p.date).toLocaleDateString("de-DE", { day: "numeric", month: "long" })}${p.next.age ? ` · wird ${p.next.age}` : ""}</span>${p.note ? `<span>🎁 ${esc(p.note)}</span>` : ""}</div></div>
+        <span class="pill">${p.next.inDays === 0 ? "Heute 🎉" : p.next.inDays === 1 ? "Morgen" : `in ${p.next.inDays} Tagen`}</span>
+      </div>`).join("") : `<div class="empty">Noch keine Geburtstage. Familie: unter ⚙️ eintragen · Oma, Freunde & Co.: „+ Geburtstag“</div>`}</div>`;
+}
 
 function eventRow(e, day, showDay = false) {
   const who = e.who?.length ? e.who : [];
@@ -395,6 +461,12 @@ const forms = {
     <div class="grid2"><label class="field"><span>Menge</span><input name="qty" value="${esc(i.qty)}" placeholder="z. B. 2 Pck"></label>
     <label class="field"><span>Kategorie</span><select name="category">${[...CATEGORIES.map(([c]) => c), "Sonstiges"].map((c) => `<option ${c === (i.category || "Sonstiges") ? "selected" : ""}>${c}</option>`).join("")}</select></label></div>
     ${actions(!!i.id)}`,
+  birthday: (i) => `${head(i.id ? "Geburtstag bearbeiten" : "Neuer Geburtstag")}
+    <label class="field"><span>Wer?</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Oma Helga, Paul (Kita-Freund)"></label>
+    <label class="field"><span>Geburtsdatum</span><input type="date" name="date" required value="${esc(i.date)}"></label>
+    <small class="muted" style="margin-top:-8px">Jahr unbekannt? Einfach irgendein Jahr vor 1901 wählen, dann wird kein Alter angezeigt.</small>
+    <label class="field"><span>Geschenkideen</span><textarea name="note" rows="2" style="min-height:60px" placeholder="z. B. Lego, Buch …">${esc(i.note)}</textarea></label>
+    ${actions(!!i.id)}`,
   note: (i) => `${head(i.id ? "Notiz" : "Neue Notiz")}
     <label class="field"><span>Titel</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Packliste Urlaub"></label>
     <label class="field"><span>Inhalt</span><textarea name="body" rows="8">${esc(i.body)}</textarea></label>
@@ -418,6 +490,7 @@ function openForm(type, item = null, opts = {}) {
     data.who = fd.getAll("who");
     if (type === "note") data.pinned = fd.has("pinned");
     if (!data.title) return toast("Bitte einen Titel eingeben");
+    if (type === "birthday" && !data.date) return toast("Bitte ein Geburtsdatum eingeben");
     saveItem(data);
   };
   sheetForm.querySelector("[data-delete]")?.addEventListener("click", () => {
@@ -442,7 +515,12 @@ function memberRow(m) {
     <input type="text" name="m-name" value="${esc(m.name)}" placeholder="Name" aria-label="Name">
     <select name="m-role" aria-label="Rolle"><option value="adult" ${m.role !== "child" ? "selected" : ""}>Elternteil</option><option value="child" ${m.role === "child" ? "selected" : ""}>Kind</option></select>
     <button type="button" class="icon-btn" data-remove-member aria-label="Entfernen">✕</button>
+    <label class="m-bday"><span>🎂 Geburtstag</span><input type="date" name="m-birthday" value="${esc(m.birthday || "")}"></label>
   </div>`;
+}
+
+function hourOptions(sel) {
+  return Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel !== "" && sel !== undefined && Number(sel) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00 Uhr</option>`).join("");
 }
 
 async function openSettings() {
@@ -455,9 +533,13 @@ async function openSettings() {
       <div id="member-list" style="display:flex;flex-direction:column;gap:8px">${st.members.map(memberRow).join("")}</div>
       <button type="button" class="btn secondary" data-add-member>+ Person hinzufügen</button>
     </div>
-    <div class="section"><h4>Morgen-Erinnerung & Einkauf</h4>
+    <div class="section"><h4>Erinnerungen & Einkauf</h4>
       <div class="grid2">
-        <label class="field"><span>Erinnerung um</span><select name="reminderHour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(st.reminderHour) === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00 Uhr</option>`).join("")}</select></label>
+        <label class="field"><span>☀️ Morgen-Übersicht um</span><select name="reminderHour">${hourOptions(st.reminderHour)}</select></label>
+        <label class="field"><span>🌙 Abend-Erinnerung um</span><select name="eveningHour"><option value="" ${st.eveningHour === "" ? "selected" : ""}>Aus</option>${hourOptions(st.eveningHour)}</select></label>
+      </div>
+      <div class="grid2">
+        <label class="field"><span>🎁 Vorwarnung Geburtstag</span><select name="birthdayLeadDays">${[[0, "Aus"], [3, "3 Tage"], [7, "1 Woche"], [14, "2 Wochen"]].map(([v, l]) => `<option value="${v}" ${Number(st.birthdayLeadDays ?? 7) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="field"><span>Einkaufstag</span><select name="shoppingDay"><option value="">Kein fester Tag</option>${WEEKDAYS.map((d, k) => `<option value="${k}" ${st.shoppingDay !== "" && Number(st.shoppingDay) === k ? "selected" : ""}>${d}</option>`).join("")}</select></label>
       </div>
       <label class="field"><span>Standardartikel (einer pro Zeile)</span><textarea name="staples" rows="5" style="min-height:100px">${esc((st.staples || []).join("\n"))}</textarea></label>
@@ -491,8 +573,11 @@ async function openSettings() {
         name: row.querySelector("[name=m-name]").value.trim(),
         role: row.querySelector("[name=m-role]").value,
         color: row.querySelector("[name=m-color]").value,
+        birthday: row.querySelector("[name=m-birthday]").value,
       })).filter((m) => m.name),
       reminderHour: Number(fd.get("reminderHour")),
+      eveningHour: fd.get("eveningHour") === "" ? "" : Number(fd.get("eveningHour")),
+      birthdayLeadDays: Number(fd.get("birthdayLeadDays")),
       shoppingDay: fd.get("shoppingDay") === "" ? "" : Number(fd.get("shoppingDay")),
       staples: String(fd.get("staples") || "").split("\n").map((s) => s.trim()).filter(Boolean),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin",
@@ -547,10 +632,11 @@ function pushBox(p) {
   }
   if (p.permission === "denied") return `<p class="muted small" style="margin:0">🔕 Benachrichtigungen sind für Brain blockiert. Bitte in den Browser-/Systemeinstellungen erlauben.</p>`;
   if (p.sub) {
-    return `<p class="small" style="margin:0">🔔 Morgen-Erinnerung ist auf diesem Gerät <b>aktiv</b> (${String(S.settings.reminderHour).padStart(2, "0")}:00 Uhr).</p>
-      <div class="toolbar" style="margin:0"><button type="button" class="btn secondary" data-push-test>Jetzt testen</button><button type="button" class="btn ghost" data-push-off>Deaktivieren</button></div>`;
+    const ev = S.settings.eveningHour;
+    return `<p class="small" style="margin:0">🔔 Erinnerungen sind auf diesem Gerät <b>aktiv</b>: morgens um ${String(S.settings.reminderHour).padStart(2, "0")}:00${ev !== "" && ev !== undefined ? ` und abends um ${String(ev).padStart(2, "0")}:00` : ""} Uhr.</p>
+      <div class="toolbar" style="margin:0"><button type="button" class="btn secondary" data-push-test="morning">☀️ Morgen testen</button><button type="button" class="btn secondary" data-push-test="evening">🌙 Abend testen</button><button type="button" class="btn ghost" data-push-off>Deaktivieren</button></div>`;
   }
-  return `<button type="button" class="btn" data-push-on>🔔 Morgen-Erinnerung aktivieren</button>`;
+  return `<button type="button" class="btn" data-push-on>🔔 Erinnerungen aktivieren</button>`;
 }
 
 function wirePushBox() {
@@ -565,8 +651,9 @@ function wirePushBox() {
       if (btn.hasAttribute("data-push-off")) await disablePush();
       if (btn.hasAttribute("data-push-test")) {
         const p = await getPushState();
-        const r = await api("push/test", { method: "POST", body: { endpoint: p.sub.endpoint } });
-        toast(r.sent ? "Test-Nachricht gesendet 📬" : "Senden fehlgeschlagen");
+        const kind = btn.dataset.pushTest;
+        const r = await api("push/test", { method: "POST", body: { endpoint: p.sub.endpoint, kind } });
+        toast(r.sent ? "Test-Nachricht gesendet 📬" : r.skipped ? "Für morgen steht noch nichts an – dann kommt abends keine Nachricht" : "Senden fehlgeschlagen");
       }
     } catch (err) { toast(err.message); }
     box.innerHTML = pushBox(await getPushState());
@@ -621,7 +708,7 @@ function addShopping(text) {
 
 // ---------- Events ----------
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-view],[data-go],[data-new],[data-edit],[data-filter],[data-toggle-done],[data-clear-done],[data-staples],[data-finish],[data-tag],[data-toggle-row]");
+  const t = e.target.closest("[data-view],[data-go],[data-new],[data-edit],[data-filter],[data-toggle-done],[data-clear-done],[data-staples],[data-finish],[data-tag],[data-toggle-row],[data-quick-due],[data-open-settings]");
   if (!t || sheet.contains(t)) return;
   const d = t.dataset;
   if (d.view) return go(d.view);
@@ -633,6 +720,12 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (d.filter) { S.filter[d.filter] = d.value; return render(); }
+  if (d.quickDue) {
+    S.quickDue = d.quickDue;
+    render();
+    return $("[data-quick=task] input", view)?.focus();
+  }
+  if ("openSettings" in d) return openSettings();
   if (d.toggleRow) return toggle(d.toggleRow);
   if ("toggleDone" in d) { S.showDone = !S.showDone; return render(); }
   if ("clearDone" in d) {
@@ -672,6 +765,11 @@ function toggle(id) {
 
 view.addEventListener("change", (e) => {
   if (e.target.dataset.toggle) toggle(e.target.dataset.toggle);
+  if ("quickPick" in e.target.dataset && e.target.value) {
+    S.quickDue = e.target.value;
+    render();
+    $("[data-quick=task] input", view)?.focus();
+  }
 });
 view.addEventListener("input", (e) => {
   if ("search" in e.target.dataset) {
@@ -690,7 +788,12 @@ view.addEventListener("submit", (e) => {
   const text = form.title.value.trim();
   if (!text) return;
   if (form.dataset.quick === "shopping") addShopping(text);
-  else saveItem({ id: uid(), type: "task", title: text, due: today(), repeat: "none", done: false, who: S.filter.tasks === "me" ? [S.me] : S.filter.tasks !== "all" ? [S.filter.tasks] : [] });
+  else {
+    const parsed = parseQuickDate(text, today());
+    const due = parsed.due ?? quickDueDate();
+    saveItem({ id: uid(), type: "task", title: parsed.title, due, repeat: "none", done: false, who: S.filter.tasks === "me" ? [S.me] : S.filter.tasks !== "all" ? [S.filter.tasks] : [] });
+    toast(due ? `Eingetragen für ${formatDay(due, today())}${due > addDays(today(), 1) ? ` (${parseISO(due).getDate()}.${parseISO(due).getMonth() + 1}.)` : ""}` : "Eingetragen (ohne Datum)");
+  }
   const type = form.dataset.quick;
   setTimeout(() => $(`[data-quick="${type}"] input`, view)?.focus(), 0);
 });

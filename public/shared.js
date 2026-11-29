@@ -141,6 +141,7 @@ export function buildBriefing(items, settings, today, memberId) {
   };
 
   const lines = [];
+  for (const b of birthdaysOn(items, settings, today)) lines.push(`🎂 Heute: ${bdayText(b)}! 🎉`);
   if (evToday.length) lines.push(`📅 Heute: ${evToday.map(fmtEv).join(" · ")}`);
   else lines.push("📅 Heute keine Termine");
   if (tasks.length) {
@@ -151,6 +152,12 @@ export function buildBriefing(items, settings, today, memberId) {
   if (isShoppingDay) lines.push(`🛒 Heute ist Einkaufstag – ${shopping} Artikel auf der Liste`);
   else if (shopping) lines.push(`🛒 ${shopping} Artikel auf der Einkaufsliste`);
   if (evTomorrow.length) lines.push(`🔜 Morgen: ${evTomorrow.map(fmtEv).join(" · ")}`);
+  const lead = Number(settings?.birthdayLeadDays ?? 7);
+  if (lead > 1) {
+    for (const b of birthdaysOn(items, settings, addDays(today, lead))) {
+      lines.push(`🎁 In ${lead} Tagen: ${bdayText(b)} – an ein Geschenk denken${b.note ? ` (Ideen: ${b.note})` : ""}`);
+    }
+  }
 
   return {
     title: `Guten Morgen${member ? ", " + member.name : ""}! ☀️`,
@@ -185,4 +192,128 @@ export function guessCategory(name) {
     }
   }
   return best;
+}
+
+// ---------- Schnelleingabe: Datum aus dem Text erkennen ----------
+const WD = { sonntag: 0, montag: 1, dienstag: 2, mittwoch: 3, donnerstag: 4, freitag: 5, samstag: 6 };
+const WD_SHORT = { so: 0, mo: 1, di: 2, mi: 3, do: 4, fr: 5, sa: 6 };
+const NUM_WORDS = { einem: 1, einen: 1, einer: 1, eine: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, vierzehn: 14 };
+
+function nextWeekday(today, wd, strictlyAfter = false) {
+  const cur = parseISO(today).getDay();
+  let diff = (wd - cur + 7) % 7;
+  if (diff === 0 && strictlyAfter) diff = 7;
+  return addDays(today, diff);
+}
+
+/**
+ * Erkennt Datumsangaben am Anfang oder Ende einer Schnelleingabe, z. B.
+ * „Turnbeutel waschen morgen“, „Freitag Elternbrief“, „Arzt anrufen am Mo“,
+ * „Geschenk kaufen in 3 Tagen“, „Fotos bestellen 12.12.“, „Reifen wechseln nächste Woche“.
+ * Gibt { title, due } zurück; due ist null, wenn nichts erkannt wurde.
+ */
+export function parseQuickDate(text, today) {
+  const raw = String(text).trim();
+  const pre = "(?:(?:am|bis|zum|für|ab)\\s+)?";
+  const rules = [
+    [`(?:heute)`, () => today],
+    [`(?:übermorgen|uebermorgen)`, () => addDays(today, 2)],
+    [`(?:morgen)`, () => addDays(today, 1)],
+    [`(?:nächste|naechste|kommende)\\s+woche`, () => nextWeekday(today, 1, true)],
+    [`in\\s+(\\d{1,3}|${Object.keys(NUM_WORDS).join("|")})\\s+(tag|tagen|woche|wochen|monat|monaten)`, (m) => {
+      const n = Number(m[1]) || NUM_WORDS[m[1]];
+      if (m[2].startsWith("tag")) return addDays(today, n);
+      if (m[2].startsWith("woche")) return addDays(today, 7 * n);
+      return addMonths(today, n);
+    }],
+    [`(?:nächsten|naechsten|kommenden)\\s+(${Object.keys(WD).join("|")})`, (m) => nextWeekday(today, WD[m[1]], true)],
+    [`(${Object.keys(WD).join("|")})`, (m) => nextWeekday(today, WD[m[1]])],
+    // Kurzformen nur mit „am“/„bis“ davor, damit „so“ oder „do“ im Satz nicht stören
+    [`(?:am|bis|ab)\\s+(${Object.keys(WD_SHORT).join("|")})\\.?`, (m) => nextWeekday(today, WD_SHORT[m[1]]), true],
+    [`(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})?`, (m) => {
+      const [d, mo] = [Number(m[1]), Number(m[2])];
+      if (d < 1 || d > 31 || mo < 1 || mo > 12) return null;
+      let y = m[3] ? Number(m[3].length === 2 ? "20" + m[3] : m[3]) : Number(today.slice(0, 4));
+      let iso = `${y}-${pad(mo)}-${pad(d)}`;
+      if (!m[3] && iso < today) iso = `${y + 1}-${pad(mo)}-${pad(d)}`;
+      return toISO(parseISO(iso)) === iso ? iso : null;
+    }],
+  ];
+  for (const [src, fn, noPrefix] of rules) {
+    const p = noPrefix ? "" : pre;
+    const end = new RegExp(`\\s+${p}${src}\\s*[!.]?$`, "i");
+    const start = new RegExp(`^${p}${src}[:,]?\\s+`, "i");
+    for (const re of [end, start]) {
+      const m = raw.match(re);
+      if (!m) continue;
+      const groups = m.slice(1).map((g) => (g === undefined ? g : g.toLowerCase()));
+      const due = fn([m[0], ...groups]);
+      const title = raw.replace(re, " ").trim();
+      if (due && title) return { title, due };
+    }
+  }
+  return { title: raw, due: null };
+}
+
+// ---------- Geburtstage ----------
+function sameDayOfYear(birth, day) {
+  const md = birth.slice(5);
+  if (md === day.slice(5)) return true;
+  // 29. Februar in Nicht-Schaltjahren am 28. feiern
+  if (md === "02-29" && day.slice(5) === "02-28") {
+    const y = Number(day.slice(0, 4));
+    return !((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0);
+  }
+  return false;
+}
+
+/** Alle Geburtstage (Familienmitglieder + eingetragene Personen) an einem Tag. */
+export function birthdaysOn(items, settings, day) {
+  const people = [
+    ...(settings?.members || []).filter((m) => m.birthday).map((m) => ({ id: m.id, name: m.name, date: m.birthday, member: true, color: m.color })),
+    ...items.filter((i) => i.type === "birthday" && i.date).map((i) => ({ id: i.id, name: i.title, date: i.date, note: i.note, member: false })),
+  ];
+  return people
+    .filter((p) => sameDayOfYear(p.date, day))
+    .map((p) => {
+      const age = Number(day.slice(0, 4)) - Number(p.date.slice(0, 4));
+      return { ...p, age: Number(p.date.slice(0, 4)) > 1900 && age > 0 ? age : null };
+    });
+}
+
+/** Nächster Geburtstag ab heute (Datum + Alter). */
+export function nextBirthday(date, today) {
+  for (let k = 0; k < 367; k++) {
+    const day = addDays(today, k);
+    if (sameDayOfYear(date, day)) {
+      const age = Number(day.slice(0, 4)) - Number(date.slice(0, 4));
+      return { day, inDays: k, age: Number(date.slice(0, 4)) > 1900 && age > 0 ? age : null };
+    }
+  }
+  return null;
+}
+
+const bdayText = (b) => `${b.name}${b.age ? ` wird ${b.age}` : " hat Geburtstag"}`;
+
+/** Abend-Erinnerung für morgen. Gibt null zurück, wenn morgen nichts ansteht. */
+export function buildEvening(items, settings, today, memberId) {
+  const member = (settings?.members || []).find((m) => m.id === memberId);
+  const tmr = addDays(today, 1);
+  const evs = eventsOn(items, tmr);
+  const tasks = items.filter((i) => i.type === "task" && !i.done && i.due === tmr && isFor(i, memberId));
+  const bdays = birthdaysOn(items, settings, tmr);
+  const shopping = items.filter((i) => i.type === "shopping" && !i.checked).length;
+  const shopDay = settings?.shoppingDay !== undefined && settings.shoppingDay !== "" &&
+    Number(settings.shoppingDay) === parseISO(tmr).getDay();
+
+  const lines = [];
+  for (const b of bdays) lines.push(`🎂 Morgen: ${bdayText(b)}!`);
+  for (const e of evs) {
+    const who = memberNames(settings, e.who);
+    lines.push(`📅 ${e.time ? e.time + " " : ""}${e.title}${who ? ` (${who})` : ""}${e.bring ? ` – 🎒 ${e.bring}` : ""}`);
+  }
+  if (tasks.length) lines.push(`✅ Morgen fällig: ${tasks.slice(0, 4).map((t) => t.title).join(", ")}${tasks.length > 4 ? ` +${tasks.length - 4}` : ""}`);
+  if (shopDay) lines.push(`🛒 Morgen ist Einkaufstag – ${shopping} Artikel auf der Liste`);
+  if (!lines.length) return null;
+  return { title: `Für morgen${member ? ", " + member.name : ""} 🌙`, body: lines.join("\n") };
 }
