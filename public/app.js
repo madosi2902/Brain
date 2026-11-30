@@ -22,6 +22,7 @@ const S = {
   noteSearch: "",
   showDone: false,
   quickDue: "today",
+  drafts: { task: "", shopping: "" }, // angefangene Eingaben überleben jedes Neuzeichnen
   online: true,
 };
 
@@ -234,7 +235,7 @@ const views = {
     return `
       <h1>Aufgaben</h1>
       <p class="sub">Wer macht was? Wiederkehrendes kommt von allein wieder.</p>
-      <form class="quick" data-quick="task"><input name="title" placeholder="z. B. „Turnbeutel waschen morgen“" autocomplete="off" enterkeyhint="done"><button class="btn">Hinzufügen</button></form>
+      <form class="quick" data-quick="task"><input name="title" value="${esc(S.drafts.task)}" placeholder="z. B. „Turnbeutel waschen morgen“" autocomplete="off" enterkeyhint="done"><button class="btn">Hinzufügen</button></form>
       ${quickDueChips()}
       ${filterChips("tasks")}
       ${groups.filter(([, list]) => list.length).map(([label, list]) => `
@@ -261,7 +262,7 @@ const views = {
       <h1>Einkauf</h1>
       <p class="sub">${sday !== "" && sday !== undefined ? `Einkaufstag: ${WEEKDAYS[sday]} · ` : ""}${open.length} offen${inCart.length ? ` · ${inCart.length} im Wagen` : ""}</p>
       ${items.length ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
-      <form class="quick" data-quick="shopping"><input name="title" placeholder="z. B. 2 Milch, Bananen …" autocomplete="off" enterkeyhint="done"><button class="btn">+</button></form>
+      <form class="quick" data-quick="shopping"><input name="title" value="${esc(S.drafts.shopping)}" placeholder="z. B. 2 Milch, Bananen …" autocomplete="off" enterkeyhint="done"><button class="btn">+</button></form>
       <div class="toolbar">
         <button class="btn secondary" data-staples>⭐ Standardartikel</button>
         ${inCart.length ? `<button class="btn secondary" data-finish>✓ Einkauf abschließen</button>` : ""}
@@ -800,11 +801,16 @@ document.addEventListener("click", (e) => {
     if (item) openForm(item.type, item, { day: d.day });
     return;
   }
-  if (d.filter) { S.filter[d.filter] = d.value; return render(); }
+  if (d.filter) {
+    S.filter[d.filter] = d.value;
+    render();
+    if (S.drafts.task && d.filter === "tasks") focusQuick("task");
+    return;
+  }
   if (d.quickDue) {
     S.quickDue = d.quickDue;
     render();
-    return $("[data-quick=task] input", view)?.focus();
+    return focusQuick("task");
   }
   if ("openSettings" in d) return openSettings();
   if (d.toggleRow) return toggle(d.toggleRow);
@@ -852,7 +858,17 @@ view.addEventListener("change", (e) => {
     $("[data-quick=task] input", view)?.focus();
   }
 });
+function focusQuick(type) {
+  const input = $(`[data-quick="${type}"] input`, view);
+  if (!input) return;
+  input.focus();
+  const end = input.value.length;
+  try { input.setSelectionRange(end, end); } catch { /* */ }
+}
+
 view.addEventListener("input", (e) => {
+  const quick = e.target.closest?.("[data-quick]");
+  if (quick && e.target.name === "title") S.drafts[quick.dataset.quick] = e.target.value;
   if ("search" in e.target.dataset) {
     S.noteSearch = e.target.value;
     const pos = e.target.selectionStart;
@@ -867,6 +883,7 @@ view.addEventListener("submit", (e) => {
   if (!form) return;
   e.preventDefault();
   const text = form.title.value.trim();
+  S.drafts[form.dataset.quick] = "";
   if (!text) return;
   if (form.dataset.quick === "shopping") addShopping(text);
   else {
