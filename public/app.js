@@ -452,7 +452,7 @@ const forms = {
   event: (i, opts) => `${head(i.id ? "Termin bearbeiten" : "Neuer Termin")}
     <label class="field"><span>Termin</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Kinderarzt U8, Schwimmkurs"></label>
     <div class="grid2"><label class="field"><span>Datum</span><input type="date" name="date" required value="${esc(i.date || opts.day || today())}"></label>
-      <div class="grid2" style="gap:8px"><label class="field"><span>Von</span><input type="time" name="time" value="${esc(i.time)}"></label><label class="field"><span>Bis</span><input type="time" name="endTime" value="${esc(i.endTime)}"></label></div></div>
+      <div class="grid2" style="gap:8px"><label class="field"><span>Von</span><input type="text" name="time" data-time inputmode="decimal" autocomplete="off" maxlength="5" placeholder="z. B. 16:30" value="${esc(i.time)}"></label><label class="field"><span>Bis</span><input type="text" name="endTime" data-time inputmode="decimal" autocomplete="off" maxlength="5" placeholder="optional" value="${esc(i.endTime)}"></label></div></div>
     <div class="grid2">${repeatField(i.repeat)}<label class="field"><span>Wiederholen bis</span><input type="date" name="until" value="${esc(i.until)}"></label></div>
     ${whoField(i.who)}
     <label class="field"><span>Ort</span><input name="location" value="${esc(i.location)}" placeholder="z. B. Turnhalle Grundschule"></label>
@@ -481,6 +481,27 @@ const forms = {
     ${actions(!!i.id)}`,
 };
 
+/** „1630“, „16.30“, „16:30“, „16“, „9“, „930“ → „16:30“ usw. Leer bleibt leer, Ungültiges → null. */
+function normalizeTime(v) {
+  const s = String(v || "").trim().replace(/\s*uhr$/i, "").trim();
+  if (!s) return "";
+  let h, m;
+  const sep = s.match(/^(\d{1,2})\s*[:.,h ]\s*(\d{1,2})$/i);
+  if (sep) { h = +sep[1]; m = +sep[2]; if (sep[2].length === 1) m *= 10; }
+  else if (/^\d{1,2}$/.test(s)) { h = +s; m = 0; }
+  else if (/^\d{3,4}$/.test(s)) { h = +s.slice(0, -2); m = +s.slice(-2); }
+  else return null;
+  if (h > 23 || m > 59) return null;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+function reopenEvent(data) {
+  setTimeout(() => {
+    openForm("event", data.id && S.items.some((x) => x.id === data.id) ? data : { ...data, id: undefined }, {});
+    const bad = [...sheetForm.querySelectorAll("[data-time]")].find((el) => normalizeTime(el.value) === null);
+    bad?.focus();
+  }, 50);
+}
+
 function openForm(type, item = null, opts = {}) {
   const i = item ? { ...item } : { type, who: [] };
   sheetForm.innerHTML = forms[type](i, opts);
@@ -494,8 +515,22 @@ function openForm(type, item = null, opts = {}) {
     if (type === "note") data.pinned = fd.has("pinned");
     if (!data.title) return toast("Bitte einen Titel eingeben");
     if (type === "birthday" && !data.date) return toast("Bitte ein Geburtsdatum eingeben");
+    if (type === "event") {
+      for (const k of ["time", "endTime"]) {
+        const t = normalizeTime(data[k]);
+        if (t === null) { toast(`Uhrzeit „${data[k]}“ nicht erkannt – bitte z. B. 16:30 eingeben`); return reopenEvent(data); }
+        data[k] = t;
+      }
+    }
     saveItem(data);
   };
+  sheetForm.querySelectorAll("[data-time]").forEach((el) => {
+    el.addEventListener("blur", () => {
+      const t = normalizeTime(el.value);
+      if (t !== null) el.value = t;
+      el.classList.toggle("invalid", t === null);
+    });
+  });
   sheetForm.querySelector("[data-delete]")?.addEventListener("click", () => {
     sheet.close("cancel");
     deleteItem(i.id);

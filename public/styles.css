@@ -296,3 +296,4 @@ dialog[open] { animation: up .22s ease-out; }
 }
 .waste-banner span { display: flex; flex-direction: column; }
 .waste-banner small { color: var(--muted); font-size: 13px; }
+.field input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
