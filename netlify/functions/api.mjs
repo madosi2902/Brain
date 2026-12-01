@@ -3,7 +3,7 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { todayIn } from "../../public/shared.js";
 import {
-  DEFAULT_SETTINGS, loadItems, loadSettings, loadSubscriptions, pushConfigured, refreshCalendars, sendBriefings, store, subKey,
+  DEFAULT_SETTINGS, loadItems, loadSettings, loadSubscriptions, photoStore, pushConfigured, refreshCalendars, sendBriefings, store, subKey,
 } from "../lib/store.mjs";
 
 const TYPES = new Set(["task", "event", "shopping", "note", "birthday"]);
@@ -38,6 +38,9 @@ function cleanItem(id, body, by) {
     updatedAt: new Date().toISOString(),
     updatedBy: str(by, 40),
   };
+  if (["task", "event", "note"].includes(body.type)) {
+    base.photos = (Array.isArray(body.photos) ? body.photos : []).filter((x) => typeof x === "string" && /^[\w-]{8,60}$/.test(x)).slice(0, 12);
+  }
   if (!base.title) throw new Error("Titel fehlt");
   const repeat = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"].includes(body.repeat) ? body.repeat : "none";
   switch (body.type) {
@@ -115,6 +118,33 @@ export default async (req) => {
   }
   if (!codeOk(req.headers.get("x-family-code"))) {
     return json({ error: "Falscher Familien-Code" }, 401);
+  }
+
+  if (route === "photos") {
+    const ps = photoStore();
+    const id = parts[1];
+    if (!id && method === "POST") {
+      const type = (req.headers.get("content-type") || "").split(";")[0];
+      if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return json({ error: "Nur Bilder erlaubt" }, 415);
+      const buf = await req.arrayBuffer();
+      if (!buf.byteLength || buf.byteLength > 5 * 1024 * 1024) return json({ error: "Bild zu groß (max. 5 MB)" }, 413);
+      const newId = crypto.randomUUID();
+      await ps.set(newId, buf, { metadata: { type, createdAt: new Date().toISOString(), size: buf.byteLength } });
+      return json({ id: newId });
+    }
+    if (!id || !/^[\w-]{8,60}$/.test(id)) return json({ error: "Ungültige ID" }, 400);
+    if (method === "GET") {
+      const res = await ps.getWithMetadata(id, { type: "arrayBuffer" });
+      if (!res) return json({ error: "Foto nicht gefunden" }, 404);
+      return new Response(res.data, {
+        headers: { "content-type": res.metadata?.type || "image/jpeg", "cache-control": "private, max-age=31536000, immutable" },
+      });
+    }
+    if (method === "DELETE") {
+      await ps.delete(id);
+      return json({ ok: true });
+    }
+    return json({ error: "Nicht unterstützt" }, 405);
   }
 
   const s = store();

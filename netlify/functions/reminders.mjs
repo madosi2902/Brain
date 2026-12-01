@@ -3,7 +3,7 @@
 //  - abends die Erinnerung für morgen (Standard 19 Uhr, nur wenn morgen etwas ansteht)
 // Zeitzone Europe/Berlin, Sommer-/Winterzeit automatisch. Jede Nachricht höchstens einmal pro Tag.
 import { hourIn, todayIn } from "../../public/shared.js";
-import { loadSettings, pushConfigured, refreshCalendars, sendBriefings, store } from "../lib/store.mjs";
+import { cleanupPhotos, loadSettings, pushConfigured, refreshCalendars, sendBriefings, store } from "../lib/store.mjs";
 
 export default async () => {
   // Kalender-Abos (z. B. Müllabfuhr) aktuell halten – lädt nur, wenn älter als 12 Stunden
@@ -17,6 +17,7 @@ export default async () => {
   const tz = settings.timezone || "Europe/Berlin";
   const hour = hourIn(tz);
   const today = todayIn(tz);
+  if (hour === 3) console.log("Foto-Aufräumen", await cleanupPhotos().catch((e) => e.message));
 
   const jobs = [
     ["morning", settings.reminderHour ?? 7, "meta/lastBriefing"],

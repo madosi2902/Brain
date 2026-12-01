@@ -297,3 +297,28 @@ dialog[open] { animation: up .22s ease-out; }
 .waste-banner span { display: flex; flex-direction: column; }
 .waste-banner small { color: var(--muted); font-size: 13px; }
 .field input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+
+/* Fotos */
+.photo-strip { display: flex; gap: 8px; flex-wrap: wrap; }
+.thumb {
+  position: relative; width: 76px; height: 76px; border-radius: 12px; overflow: hidden; flex: none;
+  background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; cursor: pointer;
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.add { color: var(--accent); font-size: 26px; line-height: 1; border-style: dashed; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.thumb.add small { font-size: 11px; color: var(--muted); }
+.thumb.loading span { animation: pulse 1s infinite alternate; }
+.thumb.missing::after { content: "Foto fehlt"; font-size: 10px; color: var(--muted); position: absolute; }
+@keyframes pulse { to { opacity: .3; } }
+.thumb-x {
+  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; border: 0;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 12px; display: grid; place-items: center; padding: 0;
+}
+.note-img { margin: -14px -14px 10px; position: relative; max-height: 200px; overflow: hidden; background: var(--surface-2); }
+.note-img img { width: 100%; display: block; object-fit: cover; object-position: top; max-height: 200px; }
+.note-img .pill { position: absolute; right: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; }
+dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border-radius: 0; background: rgba(0,0,0,.94); display: grid; place-items: center; animation: none; box-shadow: none; }
+dialog.viewer::backdrop { background: rgba(0,0,0,.94); }
+.viewer img { max-width: 100vw; max-height: 100dvh; object-fit: contain; }
+.viewer-x { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 18px; }
+.quick .input { flex: 1; min-width: 0; }

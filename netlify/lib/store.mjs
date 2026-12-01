@@ -3,6 +3,23 @@ import * as webpush from "web-push";
 import { addDays, buildBriefing, buildEvening, calendarEvents, parseICS, todayIn } from "../../public/shared.js";
 
 export const store = () => getStore({ name: "brain", consistency: "strong" });
+export const photoStore = () => getStore({ name: "brain-photos", consistency: "strong" });
+
+/** Löscht Fotos, die zu keinem Eintrag mehr gehören (älter als 1 Tag, damit „Rückgängig“ funktioniert). */
+export async function cleanupPhotos() {
+  const ps = photoStore();
+  const items = await loadItems(store(), { withExternal: false });
+  const used = new Set(items.flatMap((i) => i.photos || []));
+  const { blobs } = await ps.list();
+  let removed = 0;
+  for (const b of blobs) {
+    if (used.has(b.key)) continue;
+    const meta = await ps.getMetadata(b.key);
+    const created = Date.parse(meta?.metadata?.createdAt || 0);
+    if (Date.now() - created > 24 * 3600e3) { await ps.delete(b.key); removed++; }
+  }
+  return { total: blobs.length, removed };
+}
 
 export const DEFAULT_SETTINGS = {
   familyName: "Familie",

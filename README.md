@@ -12,6 +12,7 @@ nutzt sie auf dem eigenen Handy, Tablet oder PC, und alle sehen sofort dieselben
 | **Notizen** | Packlisten, Rezepte, Kleidergrößen, WLAN-Passwort für Oma … mit Farben, Schlagworten, Suche und Anpinnen |
 | **🎂 Geburtstage** | Geburtstage der Familie (unter ⚙️) und von Oma, Freunden & Co. mit Alter und Geschenkideen. Vorwarnung z. B. 1 Woche vorher |
 | **🌙 Abend-Erinnerung** | Um 19 Uhr (einstellbar): Was steht morgen an, was muss eingepackt werden (z. B. Impfpass, Badetasche)? Kommt nur, wenn morgen etwas ansteht |
+| **📷 Fotos** | Fotos zu Aufgaben, Terminen und Notizen – z. B. Aushang im Kindergarten abfotografieren. Direkt mit der Kamera oder aus der Mediathek, automatisch verkleinert, für die ganze Familie sichtbar (nur mit Familien-Code abrufbar) |
 | **🔗 Kalender-Abos** | iCal-/ICS-Links einbinden (Müllabfuhr, Schule, Kita, Verein). Brain aktualisiert täglich. Müll-Termine erscheinen als „🗑️ Heute Abend rausstellen: Restmüll“ in der Abend-Erinnerung. Für den ZAW Straubing: auf [zaw-sr.de/abfuhrkalender](https://www.zaw-sr.de/abfuhrkalender) Adresse eingeben → Link unter „ical-Kalenderabo“ kopieren → in Brain unter ⚙️ → Kalender-Abos einfügen (Art: Müll) |
 | **☀️ Morgen-Erinnerung** | Jeden Morgen (Standard 7:00 Uhr) bekommt jedes Familienmitglied eine **persönliche Push-Nachricht** mit den eigenen Aufgaben, den Terminen des Tages, der Einkaufsliste und dem, was morgen ansteht |
 

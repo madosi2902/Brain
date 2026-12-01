@@ -235,7 +235,7 @@ const views = {
     return `
       <h1>Aufgaben</h1>
       <p class="sub">Wer macht was? Wiederkehrendes kommt von allein wieder.</p>
-      <form class="quick" data-quick="task"><input name="title" value="${esc(S.drafts.task)}" placeholder="z. B. „Turnbeutel waschen morgen“" autocomplete="off" enterkeyhint="done"><button class="btn">Hinzufügen</button></form>
+      <form class="quick" data-quick="task"><input name="title" value="${esc(S.drafts.task)}" placeholder="z. B. „Turnbeutel waschen morgen“" autocomplete="off" enterkeyhint="done"><button type="button" class="btn secondary" data-photo-new="task" aria-label="Aufgabe mit Foto">📷</button><button class="btn">Hinzufügen</button></form>
       ${quickDueChips()}
       ${filterChips("tasks")}
       ${groups.filter(([, list]) => list.length).map(([label, list]) => `
@@ -283,7 +283,10 @@ const views = {
     return `
       <h1>Notizen</h1>
       <p class="sub">Ideen, Packlisten, Rezepte, Kleidergrößen, Wichtiges.</p>
-      <input class="input" type="search" data-search placeholder="Notizen durchsuchen …" value="${esc(S.noteSearch)}">
+      <div class="quick">
+        <input class="input" type="search" data-search placeholder="Notizen durchsuchen …" value="${esc(S.noteSearch)}">
+        <button type="button" class="btn" data-photo-new="note">📷 Foto</button>
+      </div>
       ${tags.length ? `<div class="chips" style="margin-top:8px">${tags.map((t) => `<button class="chip${S.noteSearch === t ? " active" : ""}" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>` : ""}
       <div class="notes" style="margin-top:12px">${notes.length ? notes.map(noteCard).join("") : `<div class="card"><div class="empty">${q ? "Nichts gefunden." : "Noch keine Notizen."}</div></div>`}</div>
     `;
@@ -364,6 +367,7 @@ function eventRow(e, day, showDay = false) {
           ${e.location ? `<span>📍 ${esc(e.location)}</span>` : ""}
           ${e.bring ? `<span>${e.waste ? "⏰" : "🎒"} ${esc(e.bring)}</span>` : ""}
           ${e.source && !e.waste ? `<span>🔗 ${esc(e.source)}</span>` : ""}
+          ${e.photos?.length ? `<span>📷 ${e.photos.length}</span>` : ""}
           ${e.repeat && e.repeat !== "none" ? `<span>🔁 ${esc(REPEAT_LABELS[e.repeat])}</span>` : ""}
         </div>
       </div>
@@ -383,6 +387,7 @@ function taskRow(task) {
           ${task.due ? `<span class="${late ? "overdue" : ""}">${esc(formatDay(task.due, t))}</span>` : ""}
           ${task.repeat && task.repeat !== "none" ? `<span>🔁 ${esc(REPEAT_LABELS[task.repeat])}</span>` : ""}
           ${task.note ? `<span>📝</span>` : ""}
+          ${task.photos?.length ? `<span>📷 ${task.photos.length}</span>` : ""}
         </div>
       </div>
       ${avatars(task.who)}
@@ -401,6 +406,7 @@ function shopRow(i) {
 function noteCard(n) {
   return `
     <button class="note" data-edit="${n.id}" data-color="${esc(n.color || "")}">
+      ${n.photos?.length ? `<div class="note-img"><img data-photo="${esc(n.photos[0])}" alt="">${n.photos.length > 1 ? `<span class="pill">+${n.photos.length - 1}</span>` : ""}</div>` : ""}
       <h3><span>${esc(n.title)}</span>${n.pinned ? "📌" : ""}</h3>
       ${n.body ? `<p>${esc(n.body)}</p>` : ""}
       <div class="meta">${n.tag ? `<span>#${esc(n.tag)}</span>` : ""}${avatars(n.who)}</div>
@@ -415,6 +421,7 @@ function render() {
   $("#me-btn").innerHTML = me ? avatar(me) : `<span class="avatar" style="background:var(--muted)">?</span>`;
   const fn = views[S.view] || views.today;
   view.innerHTML = fn();
+  hydratePhotos(view);
   document.querySelectorAll("#tabbar button").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === S.view);
     b.querySelector(".badge")?.remove();
@@ -449,6 +456,7 @@ const forms = {
     <div class="grid2"><label class="field"><span>Fällig am</span><input type="date" name="due" value="${esc(i.due ?? today())}"></label>${repeatField(i.repeat)}</div>
     ${whoField(i.who, "Wer kümmert sich?")}
     <label class="field"><span>Notiz</span><textarea name="note" rows="3" style="min-height:70px">${esc(i.note)}</textarea></label>
+    ${photoField(i.photos)}
     ${actions(!!i.id)}`,
   event: (i, opts) => `${head(i.id ? "Termin bearbeiten" : "Neuer Termin")}
     <label class="field"><span>Termin</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Kinderarzt U8, Schwimmkurs"></label>
@@ -459,6 +467,7 @@ const forms = {
     <label class="field"><span>Ort</span><input name="location" value="${esc(i.location)}" placeholder="z. B. Turnhalle Grundschule"></label>
     <label class="field"><span>Mitbringen</span><input name="bring" value="${esc(i.bring)}" placeholder="z. B. Impfpass, Sportzeug, 5 € Ausflugsgeld"></label>
     <label class="field"><span>Notiz</span><textarea name="note" rows="2" style="min-height:60px">${esc(i.note)}</textarea></label>
+    ${photoField(i.photos)}
     ${actions(!!i.id, i.id && i.repeat && i.repeat !== "none" && opts.day ? `<button type="button" class="btn secondary" data-skip="${esc(opts.day)}">Nur ${esc(formatDay(opts.day, today()))} ausfallen</button>` : "")}`,
   shopping: (i) => `${head(i.id ? "Artikel bearbeiten" : "Auf die Einkaufsliste")}
     <label class="field"><span>Artikel</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Haferflocken"></label>
@@ -474,6 +483,7 @@ const forms = {
   note: (i) => `${head(i.id ? "Notiz" : "Neue Notiz")}
     <label class="field"><span>Titel</span><input name="title" required value="${esc(i.title)}" placeholder="z. B. Packliste Urlaub"></label>
     <label class="field"><span>Inhalt</span><textarea name="body" rows="8">${esc(i.body)}</textarea></label>
+    ${photoField(i.photos)}
     <div class="grid2"><label class="field"><span>Schlagwort</span><input name="tag" value="${esc(i.tag)}" placeholder="z. B. Rezepte" list="tag-list"></label>
     <div class="field"><span>Farbe</span><div class="swatches">${["", "yellow", "green", "blue", "pink", "purple"].map((c) => `<label class="swatch" data-color="${c}" style="${c ? "" : "background:var(--surface)"}"><input type="radio" name="color" value="${c}" ${(i.color || "") === c ? "checked" : ""}></label>`).join("")}</div></div></div>
     <datalist id="tag-list">${[...new Set(S.items.filter((x) => x.type === "note" && x.tag).map((x) => x.tag))].map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
@@ -481,6 +491,106 @@ const forms = {
     ${whoField(i.who, "Betrifft")}
     ${actions(!!i.id)}`,
 };
+
+// ---------- Fotos ----------
+const photoCache = new Map();
+function photoURL(id) {
+  if (!photoCache.has(id)) {
+    photoCache.set(id, fetch(`/api/photos/${encodeURIComponent(id)}`, { headers: { "x-family-code": S.code || "" } })
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then((b) => URL.createObjectURL(b))
+      .catch((err) => { photoCache.delete(id); throw err; }));
+  }
+  return photoCache.get(id);
+}
+function hydratePhotos(root = document) {
+  root.querySelectorAll("img[data-photo]:not([src])").forEach((img) => {
+    photoURL(img.dataset.photo).then((u) => { img.src = u; }).catch(() => img.closest(".thumb, .note-img")?.classList.add("missing"));
+  });
+}
+/** Verkleinert Handyfotos auf max. 1600 px (JPEG), damit Upload und Speicher klein bleiben. */
+async function compressImage(file, max = 1600, quality = 0.82) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Bild konnte nicht gelesen werden")); i.src = url; });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((res) => canvas.toBlob(res, "image/jpeg", quality));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function uploadPhoto(file) {
+  const blob = await compressImage(file);
+  const res = await fetch("/api/photos", { method: "POST", headers: { "content-type": "image/jpeg", "x-family-code": S.code || "" }, body: blob });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Upload fehlgeschlagen (${res.status})`);
+  photoCache.set(data.id, Promise.resolve(URL.createObjectURL(blob)));
+  return data.id;
+}
+function photoField(photos = []) {
+  return `<div class="field"><span>📷 Fotos</span>
+    <div class="photo-strip" data-photo-strip>
+      ${photos.map(thumbHTML).join("")}
+      <label class="thumb add" aria-label="Foto hinzufügen">＋<small>Foto</small><input type="file" accept="image/*" multiple data-photo-input hidden></label>
+    </div></div>`;
+}
+const thumbHTML = (id) => `<div class="thumb" data-thumb="${esc(id)}"><img data-photo="${esc(id)}" alt="Foto"><button type="button" class="thumb-x" data-remove-photo="${esc(id)}" aria-label="Foto entfernen">✕</button></div>`;
+function showPhoto(id) {
+  // Eigener <dialog>, damit das Foto über dem offenen Formular liegt
+  const v = document.createElement("dialog");
+  v.className = "viewer";
+  v.innerHTML = `<img alt="Foto"><button class="viewer-x" aria-label="Schließen">✕</button>`;
+  photoURL(id).then((u) => { v.querySelector("img").src = u; });
+  v.onclick = () => v.close();
+  v.onclose = () => v.remove();
+  document.body.appendChild(v);
+  v.showModal();
+}
+/** Foto-Leiste im Formular verdrahten; gibt eine Funktion zurück, die die aktuelle Foto-Liste liefert. */
+function wirePhotos(initial = []) {
+  const photos = [...initial];
+  let pending = 0;
+  const strip = sheetForm.querySelector("[data-photo-strip]");
+  if (!strip) return { list: () => photos, busy: () => false };
+  const input = strip.querySelector("[data-photo-input]");
+  input.addEventListener("change", async () => {
+    const files = [...input.files];
+    input.value = "";
+    for (const f of files) {
+      if (photos.length >= 12) { toast("Maximal 12 Fotos pro Eintrag"); break; }
+      const ph = document.createElement("div");
+      ph.className = "thumb loading";
+      ph.innerHTML = "<span>⏳</span>";
+      strip.insertBefore(ph, strip.lastElementChild);
+      pending++;
+      try {
+        const id = await uploadPhoto(f);
+        photos.push(id);
+        ph.outerHTML = thumbHTML(id);
+        hydratePhotos(strip);
+      } catch (err) {
+        ph.remove();
+        toast(err.message);
+      } finally { pending--; }
+    }
+  });
+  strip.addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-remove-photo]");
+    if (rm) {
+      e.preventDefault();
+      const id = rm.dataset.removePhoto;
+      photos.splice(photos.indexOf(id), 1);
+      rm.closest(".thumb").remove();
+      return;
+    }
+    const th = e.target.closest(".thumb[data-thumb]");
+    if (th) showPhoto(th.dataset.thumb);
+  });
+  hydratePhotos(strip);
+  return { list: () => photos, busy: () => pending > 0, pick: () => input.click() };
+}
 
 /** „1630“, „16.30“, „16:30“, „16“, „9“, „930“ → „16:30“ usw. Leer bleibt leer, Ungültiges → null. */
 function normalizeTime(v) {
@@ -504,9 +614,13 @@ function reopenEvent(data) {
 }
 
 function openForm(type, item = null, opts = {}) {
-  const i = item ? { ...item } : { type, who: [] };
+  const i = item ? { ...item } : { type, who: [], ...(opts.preset || {}) };
   sheetForm.innerHTML = forms[type](i, opts);
   sheetForm.onsubmit = null;
+  const photoCtl = wirePhotos(i.photos || []);
+  sheetForm.querySelector('button[value="save"]')?.addEventListener("click", (e) => {
+    if (photoCtl.busy()) { e.preventDefault(); toast("Foto wird noch hochgeladen …"); }
+  });
   sheet.onclose = () => {
     if (sheet.returnValue !== "save") return;
     const fd = new FormData(sheetForm);
@@ -514,6 +628,11 @@ function openForm(type, item = null, opts = {}) {
     for (const [k, v] of fd.entries()) if (k !== "who") data[k] = typeof v === "string" ? v.trim() : v;
     data.who = fd.getAll("who");
     if (type === "note") data.pinned = fd.has("pinned");
+    if (["task", "event", "note"].includes(type)) data.photos = photoCtl.list();
+    if (!data.title && data.photos?.length) {
+      const d = new Date();
+      data.title = `📷 Foto vom ${d.getDate()}.${d.getMonth() + 1}.`;
+    }
     if (!data.title) return toast("Bitte einen Titel eingeben");
     if (type === "birthday" && !data.date) return toast("Bitte ein Geburtsdatum eingeben");
     if (type === "event") {
@@ -544,7 +663,8 @@ function openForm(type, item = null, opts = {}) {
   });
   sheet.returnValue = "";
   sheet.showModal();
-  if (!item) setTimeout(() => sheetForm.querySelector("input[name=title]")?.focus(), 50);
+  if (opts.pickPhoto) photoCtl.pick?.();
+  else if (!item) setTimeout(() => sheetForm.querySelector("input[name=title]")?.focus(), 50);
 }
 
 // ---------- Einstellungen ----------
@@ -795,7 +915,7 @@ function addShopping(text) {
 
 // ---------- Events ----------
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-view],[data-go],[data-new],[data-edit],[data-filter],[data-toggle-done],[data-clear-done],[data-staples],[data-finish],[data-tag],[data-toggle-row],[data-quick-due],[data-open-settings]");
+  const t = e.target.closest("[data-view],[data-go],[data-new],[data-edit],[data-filter],[data-toggle-done],[data-clear-done],[data-staples],[data-finish],[data-tag],[data-toggle-row],[data-quick-due],[data-open-settings],[data-photo-new]");
   if (!t || sheet.contains(t)) return;
   const d = t.dataset;
   if (d.view) return go(d.view);
@@ -819,6 +939,15 @@ document.addEventListener("click", (e) => {
     return focusQuick("task");
   }
   if ("openSettings" in d) return openSettings();
+  if (d.photoNew) {
+    // Formular öffnen und direkt Kamera/Fotomediathek anbieten
+    if (d.photoNew === "task") {
+      const parsed = parseQuickDate(S.drafts.task || "", today());
+      S.drafts.task = "";
+      return openForm("task", null, { pickPhoto: true, preset: { title: parsed.title, due: parsed.due ?? quickDueDate() } });
+    }
+    return openForm("note", null, { pickPhoto: true });
+  }
   if (d.toggleRow) return toggle(d.toggleRow);
   if ("toggleDone" in d) { S.showDone = !S.showDone; return render(); }
   if ("clearDone" in d) {

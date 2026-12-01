@@ -1,5 +1,5 @@
 // Service Worker: Offline-Start und Push-Benachrichtigungen
-const CACHE = "brain-v6";
+const CACHE = "brain-v7";
 const SHELL = ["/", "/index.html", "/app.js", "/shared.js", "/styles.css", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
