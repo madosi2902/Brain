@@ -122,11 +122,34 @@ export function memberNames(settings, ids) {
     .join(", ");
 }
 
+/** Aufgaben nach Person gruppiert: „Marc: A, B · Sophia: C · Alle: D“. */
+export function tasksByPerson(tasks, settings, max = 8) {
+  const members = settings?.members || [];
+  const groups = new Map();
+  for (const t of tasks) {
+    const key = (t.who || []).length ? memberNames(settings, t.who) || "Alle" : "Alle";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t.title);
+  }
+  // Reihenfolge wie in den Einstellungen, „Alle“ zuletzt
+  const order = (k) => (k === "Alle" ? 999 : members.findIndex((m) => k.startsWith(m.name)) + 0.5);
+  let shown = 0;
+  const parts = [];
+  for (const [k, titles] of [...groups].sort((a, b) => order(a[0]) - order(b[0]))) {
+    const take = titles.slice(0, Math.max(0, max - shown));
+    shown += take.length;
+    if (take.length) parts.push(`${k}: ${take.join(", ")}`);
+  }
+  const rest = tasks.length - shown;
+  return parts.join(" · ") + (rest > 0 ? ` (+${rest} weitere)` : "");
+}
+
 /** Text für die Morgen-Erinnerung. memberId personalisiert (eigene + Familien-Aufgaben). */
 export function buildBriefing(items, settings, today, memberId) {
   const member = (settings?.members || []).find((m) => m.id === memberId);
+  const scopeAll = (settings?.briefingScope || "all") === "all";
   const tasks = items.filter(
-    (i) => i.type === "task" && !i.done && i.due && i.due <= today && isFor(i, memberId),
+    (i) => i.type === "task" && !i.done && i.due && i.due <= today && (scopeAll || isFor(i, memberId)),
   );
   const overdue = tasks.filter((t) => t.due < today).length;
   const evToday = eventsOn(items, today).filter((e) => !e.waste);
@@ -145,9 +168,9 @@ export function buildBriefing(items, settings, today, memberId) {
   if (evToday.length) lines.push(`📅 Heute: ${evToday.map(fmtEv).join(" · ")}`);
   else lines.push("📅 Heute keine Termine");
   if (tasks.length) {
-    const names = tasks.slice(0, 3).map((t) => t.title).join(", ");
-    const more = tasks.length > 3 ? ` +${tasks.length - 3}` : "";
-    lines.push(`✅ ${tasks.length} Aufgabe${tasks.length === 1 ? "" : "n"}${overdue ? ` (${overdue} überfällig)` : ""}: ${names}${more}`);
+    lines.push(`✅ ${tasks.length} Aufgabe${tasks.length === 1 ? "" : "n"}${overdue ? ` (${overdue} überfällig)` : ""} – ${tasksByPerson(tasks, settings)}`);
+  } else {
+    lines.push("✅ Heute keine Aufgaben fällig");
   }
   if (isShoppingDay) lines.push(`🛒 Heute ist Einkaufstag – ${shopping} Artikel auf der Liste`);
   else if (shopping) lines.push(`🛒 ${shopping} Artikel auf der Einkaufsliste`);
@@ -300,7 +323,8 @@ export function buildEvening(items, settings, today, memberId) {
   const member = (settings?.members || []).find((m) => m.id === memberId);
   const tmr = addDays(today, 1);
   const evs = eventsOn(items, tmr);
-  const tasks = items.filter((i) => i.type === "task" && !i.done && i.due === tmr && isFor(i, memberId));
+  const scopeAll = (settings?.briefingScope || "all") === "all";
+  const tasks = items.filter((i) => i.type === "task" && !i.done && i.due === tmr && (scopeAll || isFor(i, memberId)));
   const bdays = birthdaysOn(items, settings, tmr);
   const shopping = items.filter((i) => i.type === "shopping" && !i.checked).length;
   const shopDay = settings?.shoppingDay !== undefined && settings.shoppingDay !== "" &&
@@ -314,9 +338,13 @@ export function buildEvening(items, settings, today, memberId) {
     const who = memberNames(settings, e.who);
     lines.push(`📅 ${e.time ? e.time + " " : ""}${e.title}${who ? ` (${who})` : ""}${e.bring ? ` – 🎒 ${e.bring}` : ""}`);
   }
-  if (tasks.length) lines.push(`✅ Morgen fällig: ${tasks.slice(0, 4).map((t) => t.title).join(", ")}${tasks.length > 4 ? ` +${tasks.length - 4}` : ""}`);
+  if (tasks.length) lines.push(`✅ Morgen fällig – ${tasksByPerson(tasks, settings)}`);
   if (shopDay) lines.push(`🛒 Morgen ist Einkaufstag – ${shopping} Artikel auf der Liste`);
-  if (!lines.length) return null;
+  if (!lines.length) {
+    if (settings?.eveningAlways === false) return null;
+    lines.push("🌿 Morgen stehen keine Termine oder Aufgaben an – schönen Abend!");
+    if (shopping) lines.push(`🛒 ${shopping} Artikel auf der Einkaufsliste`);
+  }
   return { title: `Für morgen${member ? ", " + member.name : ""} 🌙`, body: lines.join("\n") };
 }
 

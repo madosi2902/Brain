@@ -81,6 +81,8 @@ function cleanSettings(body) {
     reminderHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 7,
     eveningHour: evening === "" || (Number.isInteger(evening) && evening >= 0 && evening <= 23) ? evening : 19,
     birthdayLeadDays: [0, 1, 3, 7, 14].includes(lead) ? lead : 7,
+    briefingScope: body.briefingScope === "mine" ? "mine" : "all",
+    eveningAlways: body.eveningAlways !== false,
     timezone: str(body.timezone, 60) || "Europe/Berlin",
     shoppingDay: day === "" || (Number.isInteger(day) && day >= 0 && day <= 6) ? day : 6,
     calendars: (Array.isArray(body.calendars) ? body.calendars : []).slice(0, 10).map((c) => ({

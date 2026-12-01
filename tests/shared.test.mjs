@@ -41,7 +41,7 @@ test("Morgen-Briefing ist persönlich", () => {
     { type: "shopping", title: "Milch", checked: false },
     { type: "shopping", title: "Brot", checked: true },
   ];
-  const anna = buildBriefing(items, settings, "2026-12-01", "p1");
+  const anna = buildBriefing(items, { ...settings, briefingScope: "mine" }, "2026-12-01", "p1");
   assert.equal(anna.title, "Guten Morgen, Anna! ☀️");
   assert.match(anna.body, /15:00 Turnen \(Lena\)/);
   assert.match(anna.body, /2 Aufgaben \(1 überfällig\)/);
@@ -99,8 +99,9 @@ test("Geburtstage und Abend-Erinnerung", () => {
   assert.equal(ev.title, "Für morgen, Anna 🌙");
   assert.match(ev.body, /🎂 Morgen: Oma Helga wird 70!/);
   assert.match(ev.body, /08:00 Kinderarzt \(Lena\) – 🎒 Impfpass/);
-  assert.match(ev.body, /Morgen fällig: Brotdose packen/);
-  assert.equal(buildEvening([], { members: [] }, "2026-11-29", "p1"), null);
+  assert.match(ev.body, /Morgen fällig – Anna: Brotdose packen/);
+  assert.equal(buildEvening([], { members: [], eveningAlways: false }, "2026-11-29", "p1"), null);
+  assert.match(buildEvening([], { members: [] }, "2026-11-29", "p1").body, /Morgen stehen keine Termine oder Aufgaben an/);
   assert.match(buildEvening([], { shoppingDay: 6 }, "2026-12-04").body, /Morgen ist Einkaufstag/);
   const morning = buildBriefing(items, settings, "2026-11-29", "p1");
   assert.match(morning.body, /🎁 In 7 Tagen: Lena wird 8 – an ein Geschenk denken/);
@@ -141,4 +142,21 @@ test("Kalender-Abo (ZAW-Format) wird gelesen", () => {
   // morgens am Abholtag nicht mehr als „Heute“-Termin (Tonne ist schon draußen)
   assert.doesNotMatch(buildBriefing(items, { members: [] }, "2026-12-10").body, /Restmüll/);
   assert.match(buildBriefing(items, { members: [] }, "2026-12-09").body, /Morgen: 🗑️ Restmüll/);
+});
+
+test("Alle sehen die Aufgaben aller – nach Person sortiert", () => {
+  const settings = { members: [{ id: "p1", name: "Sophia" }, { id: "p2", name: "Marc" }, { id: "k1", name: "Aurelia" }] };
+  const items = [
+    { type: "task", title: "Treppe abräumen", due: "2026-12-01", who: ["p2"] },
+    { type: "task", title: "Arzt anrufen", due: "2026-11-30", who: ["p1"] },
+    { type: "task", title: "Müll trennen", due: "2026-12-01", who: [] },
+    { type: "task", title: "Hausaufgaben", due: "2026-12-01", who: ["k1"] },
+    { type: "task", title: "Morgen-Ding", due: "2026-12-02", who: ["p1"] },
+  ];
+  const sophia = buildBriefing(items, settings, "2026-12-01", "p1");
+  assert.match(sophia.body, /✅ 4 Aufgaben \(1 überfällig\) – Sophia: Arzt anrufen · Marc: Treppe abräumen · Aurelia: Hausaufgaben · Alle: Müll trennen/);
+  const leer = buildBriefing([], settings, "2026-12-01", "p1");
+  assert.match(leer.body, /✅ Heute keine Aufgaben fällig/);
+  const abend = buildEvening(items, settings, "2026-12-01", "p2");
+  assert.match(abend.body, /✅ Morgen fällig – Sophia: Morgen-Ding/);
 });

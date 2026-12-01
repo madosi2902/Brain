@@ -15,6 +15,8 @@ export const DEFAULT_SETTINGS = {
   reminderHour: 7,
   eveningHour: 19,
   birthdayLeadDays: 7,
+  briefingScope: "all",
+  eveningAlways: true,
   timezone: "Europe/Berlin",
   shoppingDay: 6,
   calendars: [],

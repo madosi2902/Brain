@@ -140,7 +140,7 @@ const views = {
     const t = today();
     const brief = buildBriefing(S.items, S.settings, t, S.me);
     const tasks = S.items
-      .filter((i) => i.type === "task" && !i.done && i.due && i.due <= t && isFor(i, S.me))
+      .filter((i) => i.type === "task" && !i.done && i.due && i.due <= t && (S.settings.briefingScope === "mine" ? isFor(i, S.me) : true))
       .sort((a, b) => a.due.localeCompare(b.due));
     const evToday = eventsOn(S.items, t);
     const shopOpen = S.items.filter((i) => i.type === "shopping" && !i.checked).length;
@@ -419,7 +419,7 @@ function render() {
     b.classList.toggle("active", b.dataset.view === S.view);
     b.querySelector(".badge")?.remove();
   });
-  const due = S.items.filter((i) => i.type === "task" && !i.done && i.due && i.due <= today() && isFor(i, S.me)).length;
+  const due = S.items.filter((i) => i.type === "task" && !i.done && i.due && i.due <= today() && (S.settings.briefingScope === "mine" ? isFor(i, S.me) : true)).length;
   if (due) $('#tabbar [data-view="tasks"]').insertAdjacentHTML("beforeend", `<span class="badge">${due}</span>`);
 }
 
@@ -593,6 +593,10 @@ async function openSettings() {
         <label class="field"><span>🌙 Abend-Erinnerung um</span><select name="eveningHour"><option value="" ${st.eveningHour === "" ? "selected" : ""}>Aus</option>${hourOptions(st.eveningHour)}</select></label>
       </div>
       <div class="grid2">
+        <label class="field"><span>👀 Aufgaben in Nachrichten</span><select name="briefingScope"><option value="all" ${st.briefingScope !== "mine" ? "selected" : ""}>Von allen</option><option value="mine" ${st.briefingScope === "mine" ? "selected" : ""}>Nur eigene</option></select></label>
+        <label class="field"><span>🌙 Abend-Nachricht</span><select name="eveningAlways"><option value="1" ${st.eveningAlways !== false ? "selected" : ""}>Jeden Abend</option><option value="0" ${st.eveningAlways === false ? "selected" : ""}>Nur wenn etwas ansteht</option></select></label>
+      </div>
+      <div class="grid2">
         <label class="field"><span>🎁 Vorwarnung Geburtstag</span><select name="birthdayLeadDays">${[[0, "Aus"], [3, "3 Tage"], [7, "1 Woche"], [14, "2 Wochen"]].map(([v, l]) => `<option value="${v}" ${Number(st.birthdayLeadDays ?? 7) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="field"><span>Einkaufstag</span><select name="shoppingDay"><option value="">Kein fester Tag</option>${WEEKDAYS.map((d, k) => `<option value="${k}" ${st.shoppingDay !== "" && Number(st.shoppingDay) === k ? "selected" : ""}>${d}</option>`).join("")}</select></label>
       </div>
@@ -650,6 +654,8 @@ async function openSettings() {
       reminderHour: Number(fd.get("reminderHour")),
       eveningHour: fd.get("eveningHour") === "" ? "" : Number(fd.get("eveningHour")),
       birthdayLeadDays: Number(fd.get("birthdayLeadDays")),
+      briefingScope: fd.get("briefingScope") === "mine" ? "mine" : "all",
+      eveningAlways: fd.get("eveningAlways") !== "0",
       shoppingDay: fd.get("shoppingDay") === "" ? "" : Number(fd.get("shoppingDay")),
       staples: String(fd.get("staples") || "").split("\n").map((s) => s.trim()).filter(Boolean),
       calendars: [...calList.querySelectorAll(".cal-row")].map((row) => ({
